@@ -1,0 +1,163 @@
+# Roadmap
+
+Ordered backlog for this fork. `AGENTS.md` keeps the durable architecture and the
+hard-won implementation lessons; this file keeps *what is next*, so a doc change
+to one does not drag the other along.
+
+Conventions used here: **landed** means the code is in `main` and verified by
+tests/build; **unreleased** means landed but not in a tagged release; a live-model
+validation is always called out separately because it needs an explicit go-ahead
+from the user (an open Revit session is in use).
+
+---
+
+## Status at a glance
+
+| Item | State |
+|---|---|
+| v1.2.2 | Released |
+| `PublishAddinFiles` cleanup | Landed (`26a62bd`) |
+| Pass C — along-axis length quantization | Landed, live-validated, unreleased |
+| Sketch Command Set v1 | Landed, **not** live-validated, unreleased |
+| Out-of-process compile host | Deferred (design below) |
+
+---
+
+## Released
+
+### v1.2.2
+
+Re-release of v1.2.1 for the SMS-Toolkit suite alignment (same plugin/server
+behavior; refreshed version metadata and release assets). Preceding cycle
+delivered: DWG walk caps, Roslyn conflict guards, dynamic tool advertisement,
+first-run prompt fix, OpenCode 2 installer/config support, suite alignment.
+
+---
+
+## Landed, unreleased
+
+### Pass C — along-axis wall-length quantization
+
+`detect_length_elements` + `fix_length_elements` in `OffAxisCommandSet`, sharing
+one planner (`LengthQuantizer`) so the audit and the mutation cannot disagree.
+
+**Live-validated on 1130 Willoughby** (158 walls, 21 grids):
+
+- Detector: 13 candidates, 6 already on lattice, 117 both-ends-connected,
+  2 off-axis (the deliberate 11.68° splayed pair, correctly refused).
+- Fixer, 6-wall batch with `datum=grid`: all six landed with a **0.00000**
+  residual against grid 1 / grid A measured independently, retained end moved
+  **0.00000**, lengths became exact 0.25" multiples (158.5, 258.75, 274.0,
+  1230.0, 133.25, 25.5). One pass each.
+- Idempotent: re-running reports all six `ALREADY-ON-LATTICE`, delta 0.
+- `datum=fixedEnd` behaved as designed on the two dirty-length walls:
+  `20035544` → `AlreadyOk` (its length was already 963.000"), `19992053` →
+  `SKIP:join-constraint` (body-joined to floor `19894157`).
+- Whole-model audit: 53 of 158 lengths off-lattice, 35 of those on
+  both-ends-joined walls, max residual 0.1075".
+
+Remaining before release:
+
+- **Beams.** `OST_StructuralFraming` shares the `LocationCurve`+`Line` shape; the
+  blocker is that beam ends usually land on columns or other beams, so
+  `WallEndAnalyzer` would need a framing/analytical-model connection test before
+  enabling.
+- **`fix_spacing_elements` datum retrofit.** Point Pass B at `GridDatumResolver`
+  (parallel family instead of the perpendicular one Pass C needs) and apply one
+  phase per family, plus grouped coincident deltas. Findings priorities 1–2; the
+  resolver is already written for it.
+- **Join pre-identification.** `ClassifyRollback` already maps Revit's *"Can't
+  keep elements joined"* to `SKIP:join-constraint`, but only after opening a
+  transaction. Pre-identifying these (`JoinGeometryUtils.GetJoinedElements` + a
+  non-line joined element whose plan bbox contains the moving end) would skip
+  them up front. Pre-skipping trades coverage for clarity — decide which way.
+- **`datum=origin`** is implemented but untested (it would shift every wall by
+  the grid offset, a much larger change than the validation batch warranted).
+
+### Sketch Command Set v1
+
+`align_sketch_to_walls` for floors, with the adapter/target-source split in
+place. Verified by 17 geometry tests + a clean `Release R24` build; **not yet
+exercised against a live model**. Remaining before release:
+
+- **Live validation protocol** (needs an explicit go-ahead): build `Debug R24`
+  (the only config that deploys to `%APPDATA%\...\revit_mcp_plugin\Commands\`),
+  enable `SketchCommandSet` in Revit MCP Settings → Refresh → Save,
+  `reload_command_set`, then `previewOnly: true` on a single floor. Expected on
+  the reference floor `20029568`: ~22 matches, the perpendicular 0.126" jog
+  rejected by the angle gate, 6 no-match, 9 already aligned. Then apply to that
+  one floor, re-probe offsets (expect ~0) and closure gap (expect 0). Revert is
+  one Ctrl+Z — one transaction per host.
+- **Ceiling / FootPrintRoof adapters.** Same code path; the plane-local core
+  already handles sloped roof planes (proven by the rotated-frame test). Write
+  them, keep `categories` gated to `Floor`, enable after floors pass live.
+- **Arc-bearing loops.** Ray-ray closure assumes lines; a curved sketch edge
+  currently skips its whole loop. Arc handling = translate the arc along its
+  chord normal and re-close against line neighbours.
+- **More target sources.** Grids, reference planes and model lines each reduce to
+  `TargetLine`, so each is one class behind `WallFaceCache`'s interface.
+
+---
+
+## Deferred
+
+### Out-of-process compile host
+
+Deferred in the v1.2 cycle. Design captured so it can be picked up cold.
+
+- **Motivation**: removes the ~591 MB Roslyn compile residency from Revit's
+  process; kills the toggle-time `API_ERROR` journal noise (the Roslyn chain
+  leaves the addin folder → nothing for Revit's static checker to flag) and the
+  whole binding-conflict class; compile-path crashes/hangs (Roslyn OOM, parser
+  blowups) take down the host instead of Revit; compile can move off Revit's UI
+  thread (run on the WebSocket dispatch thread *before* raising the ExternalEvent
+  — the 60s wait then wraps only execution).
+- **Shape**: new `compile-host/` project, `RevitMCPCompileHost.exe`, **net48**
+  framework-dependent (proven Roslyn-on-net48 combo, no runtime bloat, works for
+  Revit 2020–2026 since it's outside Revit). JSON-stdio protocol:
+  `{protocolVersion, source, referencePaths[]}` → `{ok, assemblyB64,
+  diagnostics[{line,severity,message}]}`. **Host owns the wrapper template + the
+  13-line diagnostic remap** (the 1-based snippet-line contract survives
+  verbatim). Plugin sends `AppDomain.CurrentDomain.GetAssemblies()` file paths as
+  the reference set (this preserves the hidden capability: snippets compile
+  against *everything loaded in Revit*, other add-ins included — current code is
+  file-based metadata anyway, so fidelity is identical).
+- **Plugin side**: `CompileHostClient` (connect-or-spawn, timeout + kill-tree,
+  stderr → `%TEMP%` log); `ExecuteCodeCommand` compiles before
+  `RaiseAndWaitForCompletion`; handler keeps `Assembly.Load(bytes)` + invoke +
+  transaction + `ExecutionResultInfo` shape. Remove the Roslyn PackageReference +
+  conflict preflight from the commandset; repurpose `ClassifyCompileFailure` for
+  snippet-*runtime* bind failures (today those are misattributed to the compile
+  chain). **No in-process fallback** (it would resurrect the noise/conflict
+  class); missing-host error = "re-run installer", not "restart Revit".
+- **Packaging**: installer stages one `{app}\CompileHost\` folder for all Revit
+  years; commandset folder goes clean. Watch for manual-DLL-drop skew (plugin
+  updated via "Open CommandSet Folder", host stale) → `protocolVersion` in the
+  handshake.
+- **Open decisions when picked up**: daemon-with-idle-exit vs spawn-per-request
+  (daemon = no latency regression vs warm in-process; spawn = simplest); fold
+  `RevitMCPCommandSet.dll` byte-load unlock (hot-reload via `reload_command_set`)
+  into scope or not; whether host emits PDBs (today `Emit` has none, so snippet
+  runtime stacks lack source lines — free upgrade opportunity).
+- **Steelman for keeping the status quo** (why this was deferred): the
+  investigated crash was native geometry (already fixed by the walk caps), not
+  compile; the v1.1.9 guards make the residual binding race loud and safe; the
+  "compile against everything loaded" feature needs IPC marshaling; and a small
+  fork's maintenance surface (protocol, lifecycle, orphans, AV heuristics on a
+  self-spawning compiler exe, two logs to correlate) is permanent.
+  `send_code_to_revit` is a convenience tool behind ~35 purpose-built ones.
+
+---
+
+## Recently completed (context for the next cycle)
+
+- **`PublishAddinFiles` cleanup** (`26a62bd`). The three command-set csprojs had
+  it `true`, inherited from the upstream core set, which published orphan DLL
+  folders into `%APPDATA%\Autodesk\Revit\Addins\<year>\` on every build — 19
+  folders, ~370 MB, none loadable because no `.addin` manifest is written for a
+  command set. All four sets are now `false`; `DeployCommandSet` remains the real
+  deployment path.
+- **Reference-model drift.** On 1130 Willoughby, grid 1 now sits at
+  **X = 127.03"** and grid A at **Y = 204.0591"**, not the X = 1524.3601" recorded
+  in `revit-mcp-tool-findings.md` (20 Nov). Re-measure before comparing against
+  those older residuals.

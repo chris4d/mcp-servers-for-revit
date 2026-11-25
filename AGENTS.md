@@ -15,9 +15,10 @@ This repo is a fork of [mcp-servers-for-revit](https://github.com/mcp-servers-fo
 | `commandset/` | C# `RevitMCPCommandSet` — core command set (compiles to `RevitMCPCommandSet.dll`). |
 | `offaxis-commandset/` | C# `OffAxisCommandSet` — the off-axis detection/fix command set (compiles to `OffAxisCommandSet.dll`), plus standalone ZIP distribution. |
 | `dwg-commandset/` | C# `DwgCommandSet` — DWG import toolset (grid/model lines/walls/poche walls from placed DWG layers; compiles to `DwgCommandSet.dll`). Includes a pure-geometry core (`Geometry/`) used by unit tests. |
+| `sketch-commandset/` | C# `SketchCommandSet` — sketch-based element alignment toolkit (compiles to `SketchCommandSet.dll`). Includes a Revit-free geometry core (`Geometry/SketchAlignCore.cs`) used by unit tests. |
 | `installer/` | Inno Setup packaging (`build-installer.ps1` generates `.iss`, compiles `mcp-servers-for-revit-setup.exe`). |
 | `scripts/` | Release script (`release.ps1`) + DWG wall scorecard scorer (`score-walls.ps1`). |
-| `tests/` | `dwg-geometry/` TUnit suite (36 tests) covering `dwg-commandset/Geometry`; run via the test exe directly (`dotnet test` crashes with this TUnit/MTP combo). |
+| `tests/` | `dwg-geometry/` TUnit suite (36 tests) covering `dwg-commandset/Geometry`, and `sketch-geometry/` (17 tests) covering `sketch-commandset/Geometry`; run via the test exe directly (`dotnet test` crashes with this TUnit/MTP combo). |
 
 The off-axis detector/fixer logic is **promoted into compiled C# commands** (see §Off-Axis Toolkit). The original Roslyn `.csx` prototype scripts are **frozen** in a separate archive repo (see §Frozen Script Archive) — do not treat them as live source.
 
@@ -29,7 +30,7 @@ The core feature of this fork. Detect and align slightly off-axis lines (near 0�
 
 ### Compiled MCP Tools
 
-The 10 commands live in `offaxis-commandset/` and are exposed as MCP tools:
+The 12 commands live in `offaxis-commandset/` and are exposed as MCP tools:
 
 | MCP Tool Name | Type | Purpose | Key Parameters |
 |---|---|---|---|
@@ -43,12 +44,14 @@ The 10 commands live in `offaxis-commandset/` and are exposed as MCP tools:
 | `fix_off_axis_inplace` | Fixer | In-place Component Extrusion sketch fixer | `hostIds`, `lineIds`, `minAngleDeg`, `maxAngleDeg` |
 | `fix_off_axis_model_lines` | Fixer | Top-level model line & curve chain solver | `elementIds`, `minAngleDeg`, `maxAngleDeg` |
 | `fix_spacing_elements` | Fixer | Iterative 1/4" lattice regularizer | `elementIds`, `maxMoveInches` |
+| `detect_length_elements` | Detector | Along-axis (Pass C) length audit; reports `LengthIsCleanAfter` | `elementIds`, `datum`, `datumGridName`, `quantumInches` |
+| `fix_length_elements` | Fixer | Quantizes wall length by moving the non-connected end | `elementIds`, `datum`, `rounding`, `endPolicy`, `quantumInches`, `previewOnly` |
 
 ### Architecture
 
 - **`offaxis-commandset/Commands/OffAxis/*.cs`** — command declarations.
 - **`offaxis-commandset/Services/OffAxis/*.cs`** — `ExternalEventCommandBase` + `IExternalEventHandler`/`IWaitableExternalEventHandler` handlers implementing the logic.
-- **`offaxis-commandset/Utils/OffAxis/`** — `OffAxisGeometryUtils.cs` and `SilentFailuresPreprocessor.cs`.
+- **`offaxis-commandset/Utils/OffAxis/`** — `OffAxisGeometryUtils.cs`, `SilentFailuresPreprocessor.cs`, plus the Pass C core: `LatticeMath.cs` (Revit-free, unit-tested), `GridDatumResolver.cs`, `WallEndAnalyzer.cs`, `LengthQuantizer.cs`, `LengthCommandParams.cs`.
 - **`offaxis-commandset/command.json`** — command set declaration (name `OffAxisCommandSet`, developer Scott Mitchell Studio).
 - **MCP tool definitions** in `server/src/tools/*.ts` (auto-registered via glob in `server/src/tools/register.ts`).
 
@@ -61,7 +64,7 @@ Commands only live in **one** assembly. Off-axis commands are **not** duplicated
 Two packages are produced:
 
 1. **Full Plugin Installer** (`installer/output/mcp-servers-for-revit-setup.exe`) — built by `installer/build-installer.ps1`. Installs the add-in, both command sets, and configures AI clients (Claude Desktop, Cursor, opencode 1/2, AnythingLLM). `AppVersion` is **derived from the plugin** (`plugin/Properties/AssemblyInfo.cs` `AssemblyFileVersion`), not hardcoded.
-2. **Standalone CommandSet ZIP** (`offaxis-commandset/dist/OffAxisCommandSet.zip`) — built by `offaxis-commandset/build-package.ps1`. Contains `OffAxisCommandSet`, `install.ps1`, `uninstall.ps1`, `README.md`. Merges 10 commands into an existing plugin's `commandRegistry.json`, or can be dropped in via Revit MCP Settings -> "Open CommandSet Folder" -> Refresh -> Save.
+2. **Standalone CommandSet ZIP** (`offaxis-commandset/dist/OffAxisCommandSet.zip`) — built by `offaxis-commandset/build-package.ps1`. Contains `OffAxisCommandSet`, `install.ps1`, `uninstall.ps1`, `README.md`. Merges 12 commands into an existing plugin's `commandRegistry.json`, or can be dropped in via Revit MCP Settings -> "Open CommandSet Folder" -> Refresh -> Save.
 
 The installer exposes a **Command Sets selection step** (pre-selects all) plus an AI-client config step.
 
@@ -79,7 +82,7 @@ As of **v1.1.1** this gotcha is fixed in the installer: `installer/build-install
 }
 ```
 
-Verify the local server boots with a manual MCP handshake (`node server/build/index.js` from `server/`; respond to `initialize`; 33 tools register). Note: `better-sqlite3` has **no prebuilt binary for Node 26** and this machine lacks node-gyp/Python/VS, so the 3 sqlite-backed tools (`query_stored_data`, `store_project_data`, `store_room_data`) fail to register — the other 33 tools and the connection work fine.
+Verify the local server boots with a manual MCP handshake (`node server/build/index.js` from `server/`; respond to `initialize`; 35 tools register). Note: `better-sqlite3` has **no prebuilt binary for Node 26** and this machine lacks node-gyp/Python/VS, so the 3 sqlite-backed tools (`query_stored_data`, `store_project_data`, `store_room_data`) fail to register - the other 35 tools and the connection work fine.
 
 As of **v1.1.4** the installer additionally **bundles a portable Node runtime** (`{app}\node\node.exe`, staged from nodejs.org v22 win-x64 at build time, cached in `installer/.node-cache/`) and a stdio launcher **shim** (`{app}\Server\run-mcp-server.cmd`: prefer `{app}\node\node.exe`, fall back to PATH `node`, exec `{app}\Server\build\index.js`). **All** AI-client entries - including `ConfigureAnythingLLM` (`%APPDATA%\anythingllm-desktop\storage\plugins\anythingllm_mcp_servers.json`) - are written as `cmd /c {app}\Server\run-mcp-server.cmd`, so staff machines need **no system Node install** for the standalone installer either; the entry-refresh logic now upgrades stale `npx`- AND direct-`node`-form entries to the shim form. (Suite-side AnythingLLM wiring in SMS-toolkit already used its own portable node + shim; the two never collide - the suite deploys the plugin/server directly and does not run this installer.) Invoke the installer build with `-Command` (e.g. `powershell -Command "& { .\installer\build-installer.ps1 ... }"`), **not** `-File` - with `-File`, `@(2024,2025,2026)` is split at the commas and `2025`/`2026)` bind positionally to later params (this once set `OutputDir=2025` and built only Revit 2024).
 
@@ -153,6 +156,25 @@ The following learnings were hard-won during development and remain authoritativ
 - **CRITICAL**: never call `SetProcessingResult(ProceedWithCommit)` when there are no errors — it triggers an infinite failure-processing loop / UI lock / MCP timeout.
 - **Batching**: keep batches to **10–12 element IDs per MCP call** to stay under the 120s window in large models.
 
+### Pass C — 1/4" Along-Axis Length Quantization (`detect_length_elements` / `fix_length_elements`)
+
+Pass B regularizes a wall **across** its length; Pass C regularizes it **along** the length by moving only the end that is not attached to anything. Same quantum, same element domain, orthogonal axis.
+
+- **One operation covers the feature**: `s_target = phase + G·round((s_free − phase)/G)`, then move the free end by `(s_target − s_free)` along the wall's canonical axis. `phase` is the entire design decision:
+  - `datum: "grid"` (default) — phase from the grid family **perpendicular** to the wall (grid 1 anchors X-running walls, grid A anchors Y-running walls). Free end lands on the grid-anchored lattice. **The length is clean only if the retained end is already on that lattice** — hence `LengthIsCleanAfter` / `RetainedEndResidualIn` in every report.
+  - `datum: "fixedEnd"` — phase from the retained end, so the resulting **length** is an exact multiple of the quantum regardless of where the retained end sits.
+  - `datum: "origin"` — phase 0, multiples from the internal origin.
+- **Canonical axis, not the wall's own direction**: `s` is projected on the nearest 45° representative (`LatticeMath.SnapAxisAngleDeg`), normalized into [0,180). A wall drawn 0→180 and one drawn 180→0 must share one lattice; using the raw curve direction mirrors the lattice between them. Walls more than `axisToleranceDeg` (0.1°) off that axis are skipped as `off-axis` — deliberate angled content is never rounded onto an axis.
+- **Phase modulo trap (cost a debugging round)**: `floor(datum/G)` drops a whole quantum when the ratio lands a hair below an integer (`8.333…/0.02083… = 399.9999`), reporting a phase of ≈G instead of ≈0 — which turns every residual into ±G. `LatticeMath.PhaseOf` measures from the **nearest** lattice line and clamps dust to 0. Do not "simplify" it back to a floor.
+- **Free-end detection** (`WallEndAnalyzer`): endpoint coincidence with another wall (≤ `connectionToleranceFt`, default 0.02 ft) → T-join (the end lies within the other wall's half width of its curve **and** the two are ≥15° apart, so a parallel neighbour is not mistaken for a join) → column plan bbox. `JoinGeometryUtils.GetJoinedElements` is deliberately unused: it reports joins anywhere along the wall, so it cannot say *which* end is free.
+- **Hosted inserts are not an automatic skip** (unlike the off-axis fixers, which refuse any wall with a door): a wall is processed when every hosted door/window is at least `insertClearanceFt` (default 1'-0") from the moving end. Movements are ≤ G/2 = 1/8", so the clearance is generous and a blanket skip would exclude most residential partitions.
+- **Coincident lines move together**: walls whose plan lines match (both endpoints within 0.001 ft, direction-agnostic) are expanded into the run automatically when they are candidates, and held back (`coincident-pair-conflict`) when they are not. This is the Pass B Defect B regression — a stacked pair split across levels — caught structurally instead of after the fact, and re-verified after the run.
+- **Undo records**: every commit emits `{ElementId, End, DxFt, DyFt}`, the translation that reverses it (findings §7 asked for exactly this).
+- **The audit covers lengths, not only candidates.** `LengthResidualIn` is the wall's own distance from a multiple of the quantum - datum-free and free-end-free - and `P0ResidualIn`/`P1ResidualIn` say which end carries the error. On 1130 Willoughby that turns the whole model into a spacing diagnostic: 53 of 158 lengths are off-lattice, 35 of those on both-ends-joined walls, max residual 0.1075". Worked example `19943066`: length 71.2631", p0 0.0003" on-lattice, p1 0.0134" off, length residual 0.0131" = the difference. **For a wall spanning between two others the dirty length is a measurement of the neighbour, not a fault in this wall** - the fix belongs to Pass B on the wall holding the end, and Pass C must not move anything (both ends sit at distance 0.000" on those centre lines). Hence the ordering rule: **Pass B first, Pass C second**; a length still dirty after Pass B is a Pass B gap.
+- **Gates**: `not-basic-wall` (curtain/stacked), `non-linear` (arcs), `non-planar` (sloped), `pinned`, `too-short`, `in-group` (model groups, opt-out), `dimension-constrained` (opt-out via `ignoreDimensionConstraints`), `both-ends-connected`, `inserts-near-moving-end`, `exceeds-max-move`, `below-min-length` (≥0.5 ft and ≥2× wall thickness).
+- **Body joins are invisible to the free-end analyzer.** `WallEndAnalyzer` sees endpoint coincidence, T-joins and columns - not `JoinGeometryUtils` body joins to slabs/roofs. A wall joined to a floor can refuse the endpoint move with Revit's *"Can't keep elements joined"*; the transaction rolls back. Measured on 1130 Willoughby: 1 of 8 attempted (`19992053`, joined to floor `19894157`). The rollback is **classified** rather than reported raw: `ClassifyRollback` maps that text to `SKIP:join-constraint` with Revit's own wording as the reason, so a structural impossibility counts as skipped and `FAIL_ROLLBACK` stays reserved for the unexpected. Pre-identifying these before the attempt is still open (roadmap).
+- **Tests**: `tests/offaxis-lattice/` (18 TUnit tests) links `LatticeMath.cs` directly, the same trick as `tests/dwg-geometry` and `tests/sketch-geometry`. Run the test exe, not `dotnet test`.
+
 ### DWG Geometry Walk Safety (durable, learned from a hard crash)
 
 - **Incident (v1.1.7.0, Revit 2024.3.6, SMS-SEA-L08)**: `extract_dwg_curves` on a linked DWG killed Revit with a **native stack overflow** — `0xc00000fd` faulting in Revit's own `Utility.dll` (Application Error 1000), right after a ~591 MB single-tick VM jump from full geometry materialization. Journal cut mid-write, no shutdown record.
@@ -180,6 +202,68 @@ The following learnings were hard-won during development and remain authoritativ
 
 ---
 
+## Sketch Command Set
+
+Second feature set of this fork, in a **separate assembly** (`SketchCommandSet.dll`, folder `sketch-commandset/`) so it hot-reloads via `reload_command_set` and keeps the off-axis set's identity clean. The installer auto-discovers `*-commandset` folders for both the build loop and the command-set checkbox, so adding this set required **no installer edits**.
+
+### The command
+
+`align_sketch_to_walls` — finds straight sketch edges sitting within tolerance of a parallel wall face and translates them onto that face. Walls are never modified. `previewOnly: true` is the "identify only" half (there is deliberately **no separate detector tool**: unlike off-axis detection, this needs no warning-engine pass, and `previewOnly` already returns the full match report).
+
+| Param | Default | Notes |
+|---|---|---|
+| `hostIds` | all | Floors to process |
+| `wallIds` | all | Restrict candidate walls |
+| `categories` | all supported | Currently `Floor` only; unsupported names are echoed back in `UnsupportedCategories` |
+| `toleranceInches` | 1.0 | Max perpendicular distance to a face |
+| `maxAngleDeg` | 1.0 | Parallel gate (**filter only — edges are never rotated**) |
+| `minOverlapInches` | 6.0 | Lateral overlap with the wall's extent |
+| `maxMoveInches` | 1.0 | Vertex-movement cap; over-cap ⇒ element skipped |
+| `previewOnly` | false | No transaction |
+| `includeNearMisses` | true | Reports edges between tolerance and 3× tolerance |
+| `maxElements` | 50 | Batch cap |
+
+### Architecture — the generalization contract
+
+Three layers, so "other sketch-based elements" and "other reference targets" are each **one new class**:
+
+1. **`Geometry/SketchAlignCore.cs`** — Revit-free, all math in **sketch-plane local 2D** (`Pt2`, never `XYZ`, never world Z). This is the decision that makes sloped roof planes reuse the horizontal-floor solver with no new geometry code. Tested by `tests/sketch-geometry/` (source-linked, same trick as `tests/dwg-geometry`).
+2. **`Services/Alignment/`** — `ISketchHostAdapter` (`FloorSketchAdapter` today) returns a `SketchContext` (plane + loops of `ModelCurve`/`Line`); `WallFaceCache` is the target source and yields `TargetLine`s projected onto the sketch plane. Adding a sketch host (Ceiling, FootPrintRoof, in-place extrusion) = one adapter + one registry entry. Adding a reference type (grids, reference planes, model lines) = one target source.
+3. **`SketchAlignmentEventHandler`** — orchestration, guards, transactions, reporting. Adding either of the above never touches it.
+
+### Behaviour that matters
+
+- **Translation only.** Measured on a live project, all 22 in-tolerance matches were within **0.1°** of parallel — zero cases between 0.1° and 30°. The angle gate therefore exists to *reject* non-parallel neighbours (a jog running into a face), not to trigger a rotation.
+- **Ray-ray re-closure.** A translated edge drags its neighbours' shared vertices, so **every changed segment is written, not just the matched one**. Each vertex is the intersection of the two adjacent supporting lines, so closure is exact by construction and verified afterwards.
+- **Collinear neighbours** (a face split by an opening) project the shared vertex onto the common plane rather than falling back to a midpoint.
+- **Faces, not centreline ± width/2.** `Wall.Width` plus the location curve is unreliable because the API does not expose the wall's location line. Faces come from wall solid geometry, filtered to vertical planar faces running along the wall axis (which excludes end caps), deduped by plane.
+- **Rejected, not guessed:** equidistant opposing faces ⇒ `Ambiguous`; a parallel face in range but with insufficient lateral overlap ⇒ `OverlapRejected`. A relaxed (3×) second match pass produces `NearMisses` so tolerance can be tuned from data.
+- **Hosts with inserts are *not* skipped** (a deliberate departure from the off-axis fixers, which skip any host with hosted elements or openings). A floor opening is an independent element and a floor-hosted family is face-hosted, so neither is disturbed by moving a boundary line — while skipping would exclude most real floors. The count is reported as a note; the dimension-constraint check plus transactional rollback cover the actual risk.
+- **Per-loop guards, all-or-nothing per element:** post-solve minimum segment length, no direction reversal, no self-intersection (O(n²)), vertex movement ≤ `maxMoveInches`. Any failure skips the element with a reason rather than half-applying.
+- **Unsupported in v1, reported not silently dropped:** loops containing arcs/ellipses (ray-ray closure assumes lines) and curved walls (no single wall axis for the end-cap filter). Neither is common in the observed target model — the reference floor had 34 straight segments and 0 curves.
+
+### Live validation (first run, 272-floor production model)
+
+First run against a real project surfaced three genuine bugs, all fixed and re-verified:
+
+1. **Dimension references — element vs sketch curve (correctness).** The check inherited from the off-axis fixers tests whether the *host element id* appears in `Dimension.References`. On a 272-floor model that is wrong in both directions: 30 floors have only face dimensions (slab thickness, spot elevations — harmless, wrongly skipped) while 51 have a **sketch curve** dimensioned (a real constraint, wrongly allowed). Fixed by testing the ids of the sketch's own `ModelCurve` carriers. Counts on that model: element-only 30, curve-only 51, both 80, neither 111.
+2. **Sketch-plane Z is not the slab Z.** A floor's sketch plane can sit far from the slab it generates — measured at Z=0 for slabs at Z=63 ft, and Z=18 for slabs at Z=24–30. The wall-reach filter used the sketch plane Z, so every wall was rejected for those floors. Fixed by testing interval overlap against the **host's bounding box** Z range. Effect: floors finding wall faces went 44 → 70, floors with matches 12 → 18, lines that would move 47 → 66.
+3. **Already-aligned must beat ambiguous.** An edge 0.001 in from two opposing faces of a thin wall was reported `Ambiguous`; there is nothing to move, so `AlreadyAligned` is now checked first.
+
+Write path verified on ENTRY LEVEL floor 10814675 (3 matched edges, 4 lines, 0.71 in max move): `ALIGNED`, closure gap 0, and an **independent** face re-measurement (no command-set code involved) put all four lines at 0.00000 in from their wall faces, all curves still on the sketch plane. Revert is a single Ctrl+Z (one transaction per host).
+
+**Deployment gotcha found the hard way:** driving the handler from a `send_code_to_revit` snippet with `Assembly.LoadFrom(deployedPath)` **locks the deployed DLL in Revit's process** and every later `dotnet build` fails at the deploy copy step (`MSB3021`, "locked by Autodesk Revit") until Revit exits. Always use `Assembly.Load(File.ReadAllBytes(path))` — same reason `CommandSetLoader` byte-loads. To force a fresh assembly when iterating, load from the build output path rather than the deployed one.
+
+### Deployment note
+
+`PublishAddinFiles` is **false** for every command set - this project and all three siblings (`commandset`, `dwg-commandset`, `offaxis-commandset`): a command set is side-loaded by `revit_mcp_plugin` via `commandRegistry.json`, not a standalone add-in, so the Nice3point add-in publish - which writes into the user's Revit Addins folder on every build - is disabled. (It was inherited as `true` from the upstream core set in `e4696a1` and copied into the two fork-specific sets; before it was switched off it had left 19 orphan DLL folders across `Addins\2020-2026`, ~370 MB, none of them loadable because no `.addin` manifest is written for a command set.) `DeployCommandSet` handles the real deployment: always to `plugin/bin/AddIn <year> <config>/.../Commands/SketchCommandSet/<year>/`, and to `%APPDATA%\...\Addins\<year>\revit_mcp_plugin\Commands\SketchCommandSet\` in Debug only.
+
+Two files are **source-linked** from `offaxis-commandset/Utils/OffAxis/` rather than copied: `SilentFailuresPreprocessor.cs` and `ElementIdCompatExtensions.cs`. Headless failure handling is safety-critical and must not diverge between sets; a rename there breaks this build loudly. (`ToElementId` was added to the compat file alongside the existing `GetIntValue`.)
+
+The project declares **R22–R26 only** — see §Build & Conventions for why and how the installer handles it. The sketch plane basis is derived from `Plane.Normal` rather than reading `Plane.XVec`/`YVec` (which the off-axis set reaches by reflection with a fallback, a signal that their availability varies by version).
+
+---
+
 ## Frozen Script Archive
 
 The original Roslyn `.csx` prototype scripts (detectors, fixers, spacing regularizer) and the full spec are **frozen and preserved** in the separate archive repo `revit-fix-line-innacuracy` (last state: branch `feature/failures-processing-pipeline`). They are **superseded** by the compiled `OffAxisCommandSet` commands in this repo and should be treated as historical reference only — the compiled commands are the live source of truth.
@@ -190,21 +274,13 @@ The original Roslyn `.csx` prototype scripts (detectors, fixers, spacing regular
 
 - **Revit installed locally is 2024**; command sets build with `-c "Release R24"`.
 - Repo targets Revit 2020–2026 (R20–R26) for the **core** set/plugin; the `dwg-commandset` / `offaxis-commandset` extras use Revit 2024+ APIs (`Floor.SketchId`, long ElementId values) and compile **only for R24/R25/R26** — release zips and the installer ship them for 2024–2026, core-only for 2020–2023.
+- `sketch-commandset` requires **R22–R26**: `Floor.SketchId` and `Sketch.GetAllElements()` do not exist before Revit 2022 (verified by compiling against the 2020/2021 APIs). Its csproj therefore declares only R22–R26, and the installer's command-set loop skips any project that does not declare the configuration being built (`Select-String -SimpleMatch` on the csproj) — so an unsupported year logs one skip line instead of a build error.
 - Plugin side-loads command sets from `%APPDATA%\Autodesk\Revit\Addins\{year}\revit_mcp_plugin\Commands\{SetName}\{year}\*.dll`, discovered via `commandRegistry.json` + `Assembly.LoadFrom`.
+- **Every command-set csproj sets `PublishAddinFiles=false`** (NuGet default is also `false`). That property is a Nice3point *add-in* publish into `Addins\{year}\{AssemblyName}\`, and a command set is not an add-in — the publish only produced orphan DLL folders that Revit never scanned (no `.addin` manifest is generated for a command set). Use `DeployCommandSet` for command-set deployment; only `plugin/` should publish as an add-in.
 - **Commit only intentionally.** Don't push to upstream unless explicitly requested.
 
 ---
 
-## Roadmap (next up)
+## Roadmap
 
-Ordered backlog (v1.2.2 released: DWG walk caps, Roslyn conflict guards, dynamic tool advertisement, first-run prompt fix, OpenCode 2 installer/config support, suite alignment):
-
-1. **v1.2.2 - RELEASED.** Re-release of v1.2.1 for the SMS-Toolkit suite alignment (same plugin/server behavior; refreshed version metadata and release assets).
-
-2. **Out-of-process compile host — DEFERRED (recorded for future development; decided not to pursue in this cycle)**. Design captured from the v1.2 scoping discussion so it can be picked up cold:
-   - **Motivation**: removes the ~591 MB Roslyn compile residency from Revit's process; kills the toggle-time `API_ERROR` journal noise (the Roslyn chain leaves the addin folder → nothing for Revit's static checker to flag) and the whole binding-conflict class; compile-path crashes/hangs (Roslyn OOM, parser blowups) take down the host instead of Revit; compile can move off Revit's UI thread (run on the WebSocket dispatch thread *before* raising the ExternalEvent — the 60s wait then wraps only execution).
-   - **Shape**: new `compile-host/` project, `RevitMCPCompileHost.exe`, **net48** framework-dependent (proven Roslyn-on-net48 combo, no runtime bloat, works for Revit 2020–2026 since it's outside Revit). JSON-stdio protocol: `{protocolVersion, source, referencePaths[]}` → `{ok, assemblyB64, diagnostics[{line,severity,message}]}`. **Host owns the wrapper template + the 13-line diagnostic remap** (the 1-based snippet-line contract survives verbatim). Plugin sends `AppDomain.CurrentDomain.GetAssemblies()` file paths as the reference set (this preserves the hidden capability: snippets compile against *everything loaded in Revit*, other add-ins included — current code is file-based metadata anyway, so fidelity is identical).
-   - **Plugin side**: `CompileHostClient` (connect-or-spawn, timeout + kill-tree, stderr → `%TEMP%` log); `ExecuteCodeCommand` compiles before `RaiseAndWaitForCompletion`; handler keeps `Assembly.Load(bytes)` + invoke + transaction + `ExecutionResultInfo` shape. Remove the Roslyn PackageReference + conflict preflight from the commandset; repurpose `ClassifyCompileFailure` for snippet-*runtime* bind failures (today those are misattributed to the compile chain). **No in-process fallback** (it would resurrect the noise/conflict class); missing-host error = "re-run installer", not "restart Revit".
-   - **Packaging**: installer stages one `{app}\CompileHost\` folder for all Revit years; commandset folder goes clean. Watch for manual-DLL-drop skew (plugin updated via "Open CommandSet Folder", host stale) → `protocolVersion` in the handshake.
-   - **Open decisions when picked up**: daemon-with-idle-exit vs spawn-per-request (daemon = no latency regression vs warm in-process; spawn = simplest); fold `RevitMCPCommandSet.dll` byte-load unlock (hot-reload via `reload_command_set`) into scope or not; whether host emits PDBs (today `Emit` has none, so snippet runtime stacks lack source lines — free upgrade opportunity).
-   - **Steelman for keeping the status quo** (why this was deferred): the investigated crash was native geometry (already fixed by the walk caps), not compile; the v1.1.9 guards make the residual binding race loud and safe; the "compile against everything loaded" feature needs IPC marshaling; and a small-fork maintenance surface (protocol, lifecycle, orphans, AV heuristics on a self-spawning compiler exe, two logs to correlate) is permanent. `send_code_to_revit` is a convenience tool behind ~33 purpose-built ones.
+See [`ROADMAP.md`](ROADMAP.md) for the ordered backlog: released status, the two landed-but-unreleased feature sets (Pass C and the Sketch Command Set) with their remaining work, and the deferred out-of-process compile host design.
