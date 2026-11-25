@@ -55,6 +55,8 @@ If you prefer to install manually using Revit's interface:
 | `fix_off_axis_inplace` | Fixer | In-Place Extrusion sketch profile solver (midpoint rotation + corner closure) |
 | `fix_off_axis_model_lines` | Fixer | Chained ray-ray solver for top-level non-sketch model curves |
 | `fix_spacing_elements` | Fixer | Live-recomputing iterative 1/4" lattice regularizer |
+| `detect_length_elements` | Detector | Audits wall lengths against the 1/4" along-axis lattice (grid datum), reporting whether the result would be a clean length |
+| `fix_length_elements` | Fixer | Quantizes wall length onto the 1/4" along-axis lattice by moving only the non-connected endpoint |
 
 ---
 

@@ -303,6 +303,22 @@
             "supportedRevitVersions": ["2024"],
             "developer": { "name": "Scott Mitchell Studio", "email": "chris@scottmitchellstudio.com", "website": "https://scottmitchellstudio.com", "organization": "Scott Mitchell Studio" },
             "description": "Regularize perpendicular spacing of walls and beams onto a 1/4 inch lattice"
+        },
+        {
+            "commandName": "detect_length_elements",
+            "assemblyPath": "OffAxisCommandSet\\{VERSION}\\OffAxisCommandSet.dll",
+            "enabled": true,
+            "supportedRevitVersions": ["2024"],
+            "developer": { "name": "Scott Mitchell Studio", "email": "chris@scottmitchellstudio.com", "website": "https://scottmitchellstudio.com", "organization": "Scott Mitchell Studio" },
+            "description": "Audit wall lengths against the 1/4 inch along-axis lattice, relative to the perpendicular grid datum"
+        },
+        {
+            "commandName": "fix_length_elements",
+            "assemblyPath": "OffAxisCommandSet\\{VERSION}\\OffAxisCommandSet.dll",
+            "enabled": true,
+            "supportedRevitVersions": ["2024"],
+            "developer": { "name": "Scott Mitchell Studio", "email": "chris@scottmitchellstudio.com", "website": "https://scottmitchellstudio.com", "organization": "Scott Mitchell Studio" },
+            "description": "Quantize wall lengths onto the 1/4 inch along-axis lattice by moving only the non-connected endpoint"
         }
     ]
 }

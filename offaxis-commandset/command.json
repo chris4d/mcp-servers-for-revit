@@ -57,6 +57,16 @@
       "commandName": "fix_spacing_elements",
       "description": "Regularize perpendicular spacing of walls and beams onto a 1/4 inch lattice",
       "assemblyPath": "OffAxisCommandSet.dll"
+    },
+    {
+      "commandName": "detect_length_elements",
+      "description": "Audit wall lengths against the 1/4 inch along-axis lattice, relative to the perpendicular grid datum",
+      "assemblyPath": "OffAxisCommandSet.dll"
+    },
+    {
+      "commandName": "fix_length_elements",
+      "description": "Quantize wall lengths onto the 1/4 inch along-axis lattice by moving only the non-connected endpoint",
+      "assemblyPath": "OffAxisCommandSet.dll"
     }
   ]
 }

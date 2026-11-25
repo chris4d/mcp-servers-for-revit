@@ -5,6 +5,32 @@ All notable changes to this fork are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Pass C: along-axis wall-length quantization** — `detect_length_elements` (read-only audit)
+  and `fix_length_elements` (fixer) in `OffAxisCommandSet`. Pass B regularizes a wall *across*
+  its length; Pass C regularizes it *along* the length by moving only the end that is not
+  connected to another wall, beam or column, so a joined end keeps its join.
+  - `datum: "grid"` (default) anchors the lattice to the perpendicular grid family (grid 1 for
+    X-running walls, grid A for Y-running walls); `"fixedEnd"` anchors it at the retained end and
+    therefore guarantees the resulting length is an exact multiple of the quantum; `"origin"`
+    anchors it at the internal origin.
+  - The detector reports `LengthIsCleanAfter` and `RetainedEndResidualIn` separately, because
+    snapping an endpoint onto a grid-anchored lattice only yields a clean *length* when the
+    retained end is already on that lattice.
+  - Coincident walls (the same line on two levels) move together or are held back, and every
+    committed move emits an undo record.
+  - The audit reports the length itself, not only the movable candidates: `LengthResidualIn`
+    plus `P0ResidualIn`/`P1ResidualIn` say which end carries the error, so a both-ends-joined
+    wall whose length is derived from its neighbours reads as a spacing diagnostic instead of a
+    silent skip. That makes the intended order Pass B (spacing) first, then Pass C (lengths).
+  - Revit refusals are classified: a rollback caused by *"Can't keep elements joined"* is
+    reported as `SKIP:join-constraint` with Revit's own wording, leaving `FAIL_ROLLBACK` for
+    the unexpected.
+  - New `tests/offaxis-lattice` TUnit suite (18 tests) covering the Revit-free lattice math.
+
 ## [1.2.2] - 2026-11-03
 
 ### Changed
