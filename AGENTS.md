@@ -63,7 +63,7 @@ Commands only live in **one** assembly. Off-axis commands are **not** duplicated
 
 Two packages are produced:
 
-1. **Full Plugin Installer** (`installer/output/mcp-servers-for-revit-setup.exe`) — built by `installer/build-installer.ps1`. Installs the add-in, both command sets, and configures AI clients (Claude Desktop, Cursor, opencode 1/2, AnythingLLM). `AppVersion` is **derived from the plugin** (`plugin/Properties/AssemblyInfo.cs` `AssemblyFileVersion`), not hardcoded.
+1. **Full Plugin Installer** (`installer/output/mcp-servers-for-revit-setup.exe`) — built by `installer/build-installer.ps1`. Installs the add-in, every discovered command set, and configures AI clients (Claude Desktop, Cursor, opencode 1/2, AnythingLLM). `AppVersion` is **derived from the plugin** (`plugin/Properties/AssemblyInfo.cs` `AssemblyFileVersion`), not hardcoded.
 2. **Standalone CommandSet ZIP** (`offaxis-commandset/dist/OffAxisCommandSet.zip`) — built by `offaxis-commandset/build-package.ps1`. Contains `OffAxisCommandSet`, `install.ps1`, `uninstall.ps1`, `README.md`. Merges 12 commands into an existing plugin's `commandRegistry.json`, or can be dropped in via Revit MCP Settings -> "Open CommandSet Folder" -> Refresh -> Save.
 
 The installer exposes a **Command Sets selection step** (pre-selects all) plus an AI-client config step.
@@ -273,8 +273,7 @@ The original Roslyn `.csx` prototype scripts (detectors, fixers, spacing regular
 ## Build & Conventions
 
 - **Revit installed locally is 2024**; command sets build with `-c "Release R24"`.
-- Repo targets Revit 2020–2026 (R20–R26) for the **core** set/plugin; the `dwg-commandset` / `offaxis-commandset` extras use Revit 2024+ APIs (`Floor.SketchId`, long ElementId values) and compile **only for R24/R25/R26** — release zips and the installer ship them for 2024–2026, core-only for 2020–2023.
-- `sketch-commandset` requires **R22–R26**: `Floor.SketchId` and `Sketch.GetAllElements()` do not exist before Revit 2022 (verified by compiling against the 2020/2021 APIs). Its csproj therefore declares only R22–R26, and the installer's command-set loop skips any project that does not declare the configuration being built (`Select-String -SimpleMatch` on the csproj) — so an unsupported year logs one skip line instead of a build error.
+- Repo targets Revit 2020–2026 (R20–R26). The core set/plugin and `dwg-commandset` compile for **R20–R26**; `offaxis-commandset` and `sketch-commandset` need the Revit 2022 APIs (`Sketch.GetAllElements`, `Ceiling.SketchId`, `Floor.SketchId`) and declare **R22–R26** only. Both the installer and the release workflow skip any configuration a csproj does not declare, so an unsupported year logs one skip line instead of a build error. Shipping matrix: 2020–2021 core + DWG; 2022–2026 all four sets.
 - Plugin side-loads command sets from `%APPDATA%\Autodesk\Revit\Addins\{year}\revit_mcp_plugin\Commands\{SetName}\{year}\*.dll`, discovered via `commandRegistry.json` + `Assembly.LoadFrom`.
 - **Every command-set csproj sets `PublishAddinFiles=false`** (NuGet default is also `false`). That property is a Nice3point *add-in* publish into `Addins\{year}\{AssemblyName}\`, and a command set is not an add-in — the publish only produced orphan DLL folders that Revit never scanned (no `.addin` manifest is generated for a command set). Use `DeployCommandSet` for command-set deployment; only `plugin/` should publish as an add-in.
 - **Commit only intentionally.** Don't push to upstream unless explicitly requested.
