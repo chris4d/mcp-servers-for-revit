@@ -2,7 +2,7 @@
 
 [Setup]
 AppName=MCP Servers for Revit
-AppVersion=1.2.2
+AppVersion=1.3.0
 AppPublisher=MCP Servers for Revit
 AppPublisherURL=https://github.com/chris4d/mcp-servers-for-revit
 DefaultDirName={autopf}\MCP Servers for Revit
@@ -48,7 +48,7 @@ var
   OpenCodeVersion, OpenCodeSource, OpenCodeConfigShape: String;
   OpenCodeInstalled: Boolean;
 
-var SetCBs: array[0..2] of TNewCheckBox;
+var SetCBs: array[0..3] of TNewCheckBox;
 
 function GetAppDataDir: String;
 begin
@@ -560,7 +560,7 @@ end;
 procedure CreateCommandSetPage;
 var I: Integer;
   SetLabel: TNewStaticText;
-  Names: array[0..2] of String;
+  Names: array[0..3] of String;
 begin
   SetPage := CreateCustomPage(wpSelectDir, 'Command Sets', 'Select which Command Sets to install:');
 
@@ -573,6 +573,7 @@ begin
   Names[0] := 'DwgCommandSet';
   Names[1] := 'RevitMCPCommandSet';
   Names[2] := 'OffAxisCommandSet';
+  Names[3] := 'SketchCommandSet';
 
   for I := 0 to High(SetCBs) do begin
     SetCBs[I] := TNewCheckBox.Create(WizardForm);

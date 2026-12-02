@@ -7,8 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-02
+
 ### Added
 
+- **Sketch Command Set** — new hot-reloadable command set (`SketchCommandSet.dll`) exposing
+  `align_sketch_to_walls`. Straight floor sketch edges within tolerance of a parallel wall face
+  are translated onto the face and the sketch loop is re-closed by exact ray-ray intersection, so
+  no gaps or self-intersections are introduced; walls are never modified. `previewOnly` reports
+  what would move without changing the model.
+  - Architecture is built to generalize: a Revit-free geometry core in sketch-plane local 2D
+    (20 TUnit tests in `tests/sketch-geometry`), an `ISketchHostAdapter` + target-source layer so
+    ceilings/roofs and grids/reference planes/model lines are each one new class, and an
+    orchestration handler that neither of those changes touches.
+  - Live-validated on a 272-floor production model: 105 eligible floors, 18 with matches (66
+    lines that would move), and a verified write on floor `10814675` — 3 edges at 0.5"/0.5"/0.4977"
+    landed at 0.00000" by independent re-measurement, closure gap 0, one transaction.
+  - Skips and reports rather than guessing: pinned floors, sketch curves referenced by a
+    dimension, arcs/ellipses, curved walls, ambiguous equidistant faces, insufficient lateral
+    overlap, and any loop whose vertices would move past `maxMoveInches`.
 - **Pass C: along-axis wall-length quantization** — `detect_length_elements` (read-only audit)
   and `fix_length_elements` (fixer) in `OffAxisCommandSet`. Pass B regularizes a wall *across*
   its length; Pass C regularizes it *along* the length by moving only the end that is not
@@ -30,6 +47,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     reported as `SKIP:join-constraint` with Revit's own wording, leaving `FAIL_ROLLBACK` for
     the unexpected.
   - New `tests/offaxis-lattice` TUnit suite (18 tests) covering the Revit-free lattice math.
+
+### Changed
+
+- Command-set projects no longer publish into the Revit Addins folder. `PublishAddinFiles` is now
+  `false` for all four sets; it was inherited as `true` from the upstream core set and had left 19
+  orphan DLL folders (~370 MB) across `Addins\2020-2026`, none of them loadable because no
+  `.addin` manifest is written for a command set. `DeployCommandSet` remains the real deployment
+  path.
+- Installer: the command-set build loop now skips a set that does not declare the configuration
+  being built, so an unsupported Revit year logs one skip line instead of a build error (this is
+  what lets `SketchCommandSet` declare R22–R26 while the extras declare R24–R26).
+
+### Fixed
+
+- Sketch alignment: the dimension-constraint check tested the **host element id**, so floors with
+  only face dimensions were wrongly skipped while floors with a dimensioned **sketch curve** were
+  wrongly allowed. It now tests the ids of the sketch's own `ModelCurve` carriers.
+- Sketch alignment: the wall-reach filter used the sketch-plane Z, but a floor's sketch plane can
+  sit far from the slab it generates (observed at Z=0 for a Z=63 ft slab). It now tests interval
+  overlap against the host's bounding box.
+- Sketch alignment: an edge 0.001" from two opposing faces of a thin wall was reported
+  `Ambiguous`; `AlreadyAligned` is now decided first.
 
 ## [1.2.2] - 2026-11-03
 
@@ -274,7 +313,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release workflow builds the installer for Revit 2024-2026 and no longer
   publishes the fork-broken npm package (`2d4effd`).
 
-[Unreleased]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.2.2...HEAD
+[Unreleased]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.2.2...v1.3.0
 [1.2.2]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.1.9...v1.2.1
 [1.1.9]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.1.8...v1.1.9
