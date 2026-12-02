@@ -14,5 +14,15 @@ namespace RevitMCPCommandSet.Utils.OffAxis
 #else
         public static int GetIntValue(this ElementId id) => id.IntegerValue;
 #endif
+
+        /// <summary>
+        /// Builds an ElementId from an int across the Revit 2024 long-ElementId change, so callers
+        /// never depend on which constructor the host version exposes.
+        /// </summary>
+#if REVIT2024_OR_GREATER
+        public static ElementId ToElementId(int value) => new ElementId((long)value);
+#else
+        public static ElementId ToElementId(int value) => new ElementId(value);
+#endif
     }
 }

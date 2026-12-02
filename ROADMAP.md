@@ -18,7 +18,7 @@ from the user (an open Revit session is in use).
 | v1.2.2 | Released |
 | `PublishAddinFiles` cleanup | Landed (`26a62bd`) |
 | Pass C — along-axis length quantization | Landed, live-validated, unreleased |
-| Sketch Command Set v1 | Landed, **not** live-validated, unreleased |
+| Sketch Command Set v1 | Landed, live-validated, unreleased |
 | Out-of-process compile host | Deferred (design below) |
 
 ---
@@ -77,17 +77,34 @@ Remaining before release:
 ### Sketch Command Set v1
 
 `align_sketch_to_walls` for floors, with the adapter/target-source split in
-place. Verified by 17 geometry tests + a clean `Release R24` build; **not yet
-exercised against a live model**. Remaining before release:
+place. Verified by 20 geometry tests and a clean `Release R24` build.
 
-- **Live validation protocol** (needs an explicit go-ahead): build `Debug R24`
-  (the only config that deploys to `%APPDATA%\...\revit_mcp_plugin\Commands\`),
-  enable `SketchCommandSet` in Revit MCP Settings → Refresh → Save,
-  `reload_command_set`, then `previewOnly: true` on a single floor. Expected on
-  the reference floor `20029568`: ~22 matches, the perpendicular 0.126" jog
-  rejected by the angle gate, 6 no-match, 9 already aligned. Then apply to that
-  one floor, re-probe offsets (expect ~0) and closure gap (expect 0). Revert is
-  one Ctrl+Z — one transaction per host.
+**Live-validated on the 272-floor production model.** Preview across 105 eligible
+floors: 18 with matches (66 lines that would move), 52 already aligned, 35 with
+no wall reaching them (site paving). Write verified on ENTRY LEVEL floor
+`10814675`: 3 edges at 0.5" / 0.5" / 0.4977" moved onto their faces in one
+transaction — `ALIGNED`, closure gap 0, and an independent face re-measurement
+(no command-set code) put all four lines at 0.00000". Interior floors were all
+dimension-constrained and correctly skipped.
+
+Three bugs the live run caught and fixed:
+
+- **Dimension references.** The inherited check tested the *host element id*, so
+  30 safe floors were skipped and 51 floors with dimensioned **sketch curves**
+  were wrongly allowed. Now tests the ids of the sketch's own `ModelCurve`
+  carriers.
+- **Wall reach.** The filter used sketch-plane Z, but a floor's sketch plane can
+  sit far from its slab (Z=0 for a Z=63 ft slab). Now tests interval overlap
+  against the host's bounding box. Floors with matches 12 → 18, lines that would
+  move 47 → 66.
+- **Already-aligned before ambiguous.** A 0.001" edge between two thin-wall faces
+  reported `Ambiguous`. Ordering fixed.
+
+Remaining after v1.3.0:
+
+- **Model-wide application has not been run** — one floor written so far. Preview
+  is the safe first call: `previewOnly` defaults to false and `maxElements` to 50,
+  while the model has 105 eligible floors.
 - **Ceiling / FootPrintRoof adapters.** Same code path; the plane-local core
   already handles sloped roof planes (proven by the rotated-frame test). Write
   them, keep `categories` gated to `Floor`, enable after floors pass live.

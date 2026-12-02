@@ -85,6 +85,12 @@ if (-not $SkipPluginBuild) {
         Get-ChildItem $RepoRoot -Directory -Filter "*-commandset" | ForEach-Object {
             $csproj = Get-ChildItem $_.FullName -Filter "*.csproj" | Select-Object -First 1
             if ($csproj) {
+                # Skip command sets that don't declare this configuration (e.g. a set that needs
+                # a newer Revit API) so an unsupported year logs one skip instead of a build error.
+                if (-not (Select-String -Path $csproj.FullName -Pattern $buildConfig -SimpleMatch -Quiet)) {
+                    Write-Host "  Skipping $($csproj.BaseName) ($buildConfig) - configuration not declared" -ForegroundColor DarkGray
+                    return
+                }
                 Write-Host "  Building $($csproj.BaseName) ($buildConfig)..." -ForegroundColor Cyan
                 dotnet build $csproj.FullName -c $buildConfig --verbosity minimal
             }

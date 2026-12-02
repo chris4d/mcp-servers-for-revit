@@ -1,0 +1,17 @@
+{
+  "name": "SketchCommandSet",
+  "description": "Sketch-based element alignment toolkit: snap sketch profiles onto reference geometry",
+  "developer": {
+    "name": "Scott Mitchell Studio",
+    "email": "chris@scottmitchellstudio.com",
+    "website": "https://scottmitchellstudio.com",
+    "organization": "Scott Mitchell Studio"
+  },
+  "commands": [
+    {
+      "commandName": "align_sketch_to_walls",
+      "description": "Translate floor sketch edges that sit within tolerance of a wall face onto that face and re-close the sketch loop exactly",
+      "assemblyPath": "SketchCommandSet.dll"
+    }
+  ]
+}

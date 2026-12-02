@@ -1,0 +1,95 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <UseWPF>true</UseWPF>
+        <LangVersion>latest</LangVersion>
+        <PlatformTarget>x64</PlatformTarget>
+        <ImplicitUsings>true</ImplicitUsings>
+        <!-- A command set is side-loaded by revit_mcp_plugin via commandRegistry.json; it is not a
+             standalone add-in, so the Nice3point add-in publish (which writes into the user's Revit
+             Addins folder on every build) is disabled. Deployment is handled by DeployCommandSet. -->
+        <PublishAddinFiles>false</PublishAddinFiles>
+        <!-- R22 minimum: Floor.SketchId and Sketch.GetAllElements() do not exist before Revit 2022
+             (verified by compiling this project against the 2020 and 2021 APIs). -->
+        <Configurations>Debug R22;Debug R23;Debug R24;Debug R25;Debug R26</Configurations>
+        <Configurations>$(Configurations);Release R22;Release R23;Release R24;Release R25;Release R26</Configurations>
+    </PropertyGroup>
+
+    <PropertyGroup Condition="$(Configuration.Contains('R22'))">
+        <RevitVersion>2022</RevitVersion>
+        <TargetFramework>net48</TargetFramework>
+        <DefineConstants>$(DefineConstants);REVIT2022_OR_GREATER</DefineConstants>
+    </PropertyGroup>
+    <PropertyGroup Condition="$(Configuration.Contains('R23'))">
+        <RevitVersion>2023</RevitVersion>
+        <TargetFramework>net48</TargetFramework>
+        <DefineConstants>$(DefineConstants);REVIT2022_OR_GREATER;REVIT2023_OR_GREATER</DefineConstants>
+    </PropertyGroup>
+    <PropertyGroup Condition="$(Configuration.Contains('R24'))">
+        <RevitVersion>2024</RevitVersion>
+        <TargetFramework>net48</TargetFramework>
+        <DefineConstants>$(DefineConstants);REVIT2022_OR_GREATER;REVIT2023_OR_GREATER;REVIT2024_OR_GREATER</DefineConstants>
+    </PropertyGroup>
+    <PropertyGroup Condition="$(Configuration.Contains('R25'))">
+        <RevitVersion>2025</RevitVersion>
+        <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+        <DefineConstants>$(DefineConstants);REVIT2022_OR_GREATER;REVIT2023_OR_GREATER;REVIT2024_OR_GREATER</DefineConstants>
+    </PropertyGroup>
+    <PropertyGroup Condition="$(Configuration.Contains('R26'))">
+        <RevitVersion>2026</RevitVersion>
+        <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+        <DefineConstants>$(DefineConstants);REVIT2022_OR_GREATER;REVIT2023_OR_GREATER;REVIT2024_OR_GREATER</DefineConstants>
+    </PropertyGroup>
+
+    <PropertyGroup>
+        <StartAction>Program</StartAction>
+        <StartProgram>C:\Program Files\Autodesk\Revit $(RevitVersion)\Revit.exe</StartProgram>
+        <StartArguments>/language ENG</StartArguments>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+        <PackageReference Include="Nice3point.Revit.Build.Tasks" Version="2.*" />
+        <PackageReference Include="Nice3point.Revit.Toolkit" Version="$(RevitVersion).*" />
+        <PackageReference Include="Nice3point.Revit.Extensions" Version="$(RevitVersion).*" />
+        <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="$(RevitVersion).*" />
+        <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="$(RevitVersion).*" />
+        <PackageReference Include="RevitMCPSDK" Version="$(RevitVersion).*" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <Reference Include="System.Net.Http" />
+    </ItemGroup>
+
+    <!-- Headless failure handling and ElementId compatibility are safety-critical and must not
+         diverge between command sets, so they are compiled in from the off-axis set's single
+         source of truth rather than copied. A rename there breaks this build loudly. -->
+    <ItemGroup>
+      <Compile Include="..\offaxis-commandset\Utils\OffAxis\SilentFailuresPreprocessor.cs" Link="Utils\Shared\SilentFailuresPreprocessor.cs" />
+      <Compile Include="..\offaxis-commandset\Utils\OffAxis\ElementIdCompatExtensions.cs" Link="Utils\Shared\ElementIdCompatExtensions.cs" />
+    </ItemGroup>
+
+    <Target Name="DeployCommandSet" AfterTargets="Build">
+        <PropertyGroup>
+            <PluginAddInRoot>$(ProjectDir)..\plugin\bin\AddIn $(RevitVersion) $(Configuration)\revit_mcp_plugin\</PluginAddInRoot>
+            <CommandSetPluginDir>$(PluginAddInRoot)Commands\SketchCommandSet\</CommandSetPluginDir>
+            <RevitAddinsDir>$(AppData)\Autodesk\Revit\Addins\$(RevitVersion)\revit_mcp_plugin\Commands\SketchCommandSet\</RevitAddinsDir>
+        </PropertyGroup>
+
+        <ItemGroup>
+            <CommandSetBinaries Include="$(TargetDir)*.dll;$(TargetDir)*.pdb" />
+            <CommandJsonFile Include="$(ProjectDir)command.json" />
+        </ItemGroup>
+
+        <!-- Always: Copy to plugin's AddIn output for release packaging if plugin output exists -->
+        <MakeDir Directories="$(CommandSetPluginDir)$(RevitVersion)" />
+        <Copy SourceFiles="@(CommandSetBinaries)" DestinationFolder="$(CommandSetPluginDir)$(RevitVersion)\" />
+        <Copy SourceFiles="@(CommandJsonFile)" DestinationFolder="$(CommandSetPluginDir)" />
+
+        <!-- Debug only: Copy to Revit Addins folder for local development -->
+        <MakeDir Directories="$(RevitAddinsDir)$(RevitVersion)" Condition="$(Configuration.Contains('Debug'))" />
+        <Copy SourceFiles="@(CommandSetBinaries)" DestinationFolder="$(RevitAddinsDir)$(RevitVersion)\" Condition="$(Configuration.Contains('Debug'))" />
+        <Copy SourceFiles="@(CommandJsonFile)" DestinationFolder="$(RevitAddinsDir)" Condition="$(Configuration.Contains('Debug'))" />
+    </Target>
+
+</Project>
