@@ -53,10 +53,37 @@ one planner (`LengthQuantizer`) so the audit and the mutation cannot disagree.
 - `datum=fixedEnd` behaved as designed on the two dirty-length walls:
   `20035544` → `AlreadyOk` (its length was already 963.000"), `19992053` →
   `SKIP:join-constraint` (body-joined to floor `19894157`).
-- Whole-model audit: 53 of 158 lengths off-lattice, 35 of those on
+- Whole-model audit at validation: 53 of 158 lengths off-lattice, 35 of those on
   both-ends-joined walls, max residual 0.1075".
 
+**Re-audited 2 Dec 2026** (the model had been edited since; 166 walls): 143
+lengths on lattice, **15 off**, 8 not measured (curtain/stacked, arcs, off-axis).
+The dirty lengths cluster at shared corners and come in equal-and-opposite pairs
+that sum to a clean number — the fingerprint of one off-lattice corner:
+
+| Corner (X, Y in) | Walls | Lengths (in) | Residuals (in) | Sum |
+|---|---|---|---|---|
+| 1539.000, 1906.70931 | `19991103` + `20091780` | 144.7093 + 259.0407 | −0.0407 / +0.0407 | 403.75 |
+| 2412.000, 2057.7079 | `19991967` + `20087019` | 8.7921 + 51.2079 | +0.0421 / −0.0421 | 60.00 |
+| 3399.000, 1869.2096 | `19945290` + `20046397` | 309.2096 + 572.2904 | −0.0404 / +0.0404 | 881.50 |
+
+Moving the corner to the lattice cleans both walls; Pass C cannot, because
+neither end is free. The 1539 / 1906.70931 corner is shared by a third wall —
+the 12" `19991381`, which butts into the 30" `19991103`'s end face — and that
+butt is classed *free* (parallel neighbours are rejected as T-joins), so the
+fixer offers to move `19991381` by +0.0407" and would open a 1 mm gap. Fix
+corners as a unit.
+
 Remaining before release:
+
+- **Parallel-butt ends.** `WallEndAnalyzer` rejects parallel neighbours as
+  T-joins, which is right for a wall sliding along a parallel face, but it also
+  rejects a true butt: a wall whose end plane coincides with the end of a
+  parallel wall and whose body sits inside that wall's thickness band. On 1130
+  Willoughby that is `19991381` (12") against `19991103` (30"), both ending at
+  Y = 1906.70931. Add the case (parallel neighbour, segment end within
+  tolerance, point inside its thickness band) so the fixer stops offering a move
+  that opens the joint.
 
 - **Beams.** `OST_StructuralFraming` shares the `LocationCurve`+`Line` shape; the
   blocker is that beam ends usually land on columns or other beams, so

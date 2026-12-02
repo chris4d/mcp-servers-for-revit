@@ -497,6 +497,7 @@ namespace RevitMCPCommandSet.Services.OffAxis
                 LengthIsCleanAfter = plan.LengthIsCleanAfter,
                 LengthResidualIn = Math.Round(plan.LengthResidualIn, 4),
                 LengthIsClean = plan.LengthIsClean,
+                LengthMeasured = plan.LengthMeasured,
                 P0ResidualIn = Math.Round(plan.P0ResidualIn, 4),
                 P1ResidualIn = Math.Round(plan.P1ResidualIn, 4),
                 DatumGridName = plan.DatumGridName,

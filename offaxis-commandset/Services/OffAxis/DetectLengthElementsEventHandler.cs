@@ -78,7 +78,12 @@ namespace RevitMCPCommandSet.Services.OffAxis
 
                 var returned = ordered.Take(Limit).Select(Shape).ToList();
                 var candidates = plans.Where(p => p.IsCandidate).ToList();
-                var dirty = plans.Where(p => !p.LengthIsClean).ToList();
+
+                // Only walls that reached the measurement have a length residual. Walls rejected
+                // earlier (curtain/stacked, arcs, sloped, deliberately angled) keep the default
+                // LengthIsClean of false, so counting them as dirty inflated the audit.
+                var measured = plans.Where(p => p.LengthMeasured).ToList();
+                var dirty = measured.Where(p => !p.LengthIsClean).ToList();
 
                 Result = new
                 {
@@ -126,11 +131,12 @@ namespace RevitMCPCommandSet.Services.OffAxis
                     // Audit of the length itself, independent of whether the wall can move. A dirty
                     // length on a both-ends-connected wall is evidence about the walls holding its
                     // ends, so it is counted separately rather than buried in the skip total.
-                    LengthsOnLattice = plans.Count(p => p.LengthIsClean),
+                    LengthsOnLattice = measured.Count(p => p.LengthIsClean),
                     LengthsOffLattice = dirty.Count,
+                    LengthsNotMeasured = plans.Count - measured.Count,
                     LengthsOffLatticeCandidates = dirty.Count(p => p.IsCandidate),
                     LengthsOffLatticeBothEndsConnected = dirty.Count(p => p.Reason == "both-ends-connected"),
-                    MaxLengthResidualIn = plans.Count > 0 ? Math.Round(plans.Max(p => Math.Abs(p.LengthResidualIn)), 4) : 0.0,
+                    MaxLengthResidualIn = measured.Count > 0 ? Math.Round(measured.Max(p => Math.Abs(p.LengthResidualIn)), 4) : 0.0,
 
                     ReturnedCount = returned.Count,
                     Targets = returned
@@ -162,6 +168,7 @@ namespace RevitMCPCommandSet.Services.OffAxis
                 LengthAlongAxisIn = Math.Round(plan.LengthAlongAxisIn, 4),
                 LengthResidualIn = Math.Round(plan.LengthResidualIn, 4),
                 LengthIsClean = plan.LengthIsClean,
+                LengthMeasured = plan.LengthMeasured,
                 P0ResidualIn = Math.Round(plan.P0ResidualIn, 4),
                 P1ResidualIn = Math.Round(plan.P1ResidualIn, 4),
                 FreeEnd = plan.FreeEnd,

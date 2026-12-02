@@ -107,6 +107,13 @@ namespace RevitMCPCommandSet.Utils.OffAxis
         /// <summary>Whether the length is already a multiple of the quantum.</summary>
         public bool LengthIsClean { get; set; }
 
+        /// <summary>
+        /// Whether the along-axis measurement actually ran. Walls rejected before it (curtain and
+        /// stacked walls, arcs, sloped, deliberately angled) have no length residual at all, so the
+        /// audit must not count their default <see cref="LengthIsClean"/> of false as dirty.
+        /// </summary>
+        public bool LengthMeasured { get; set; }
+
         /// <summary>Residual of the p0 end against the datum lattice, in inches.</summary>
         public double P0ResidualIn { get; set; }
 
@@ -236,10 +243,14 @@ namespace RevitMCPCommandSet.Utils.OffAxis
             double sP0 = GridDatumResolver.Project(p0, axisAngle);
             double sP1 = GridDatumResolver.Project(p1, axisAngle);
 
+            // Use the wall's own length, not sP1 - sP0: the projection is signed by the drawing
+            // direction, so the same geometry drawn right-to-left reported the opposite sign.
+            // A length residual is a property of the length, not of which end was picked first.
             plan.LengthResidualIn = LatticeMath.FeetToInches(
-                LatticeMath.PhaseDistance(sP1, sP0, _options.QuantumFt));
+                LatticeMath.PhaseDistance(line.Length, 0.0, _options.QuantumFt));
             plan.LengthIsClean = Math.Abs(plan.LengthResidualIn) <= LatticeMath.SnapToleranceInches;
             plan.LengthIsCleanAfter = plan.LengthIsClean;
+            plan.LengthMeasured = true;
 
             // ---- datum ---------------------------------------------------------------------
             // Resolved before the free-end gate so endpoint residuals are reportable even for a
