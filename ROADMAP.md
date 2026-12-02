@@ -74,6 +74,11 @@ butt is classed *free* (parallel neighbours are rejected as T-joins), so the
 fixer offers to move `19991381` by +0.0407" and would open a 1 mm gap. Fix
 corners as a unit.
 
+**After the 2 Dec remediation** (corners moved to the faces they meet, one duplicate
+deleted, one wall merged with its opening): 154 of 164 lengths on lattice. The two
+remaining are the deliberate 11.68° splay (`19984389`, `19984623`) and were left
+alone on purpose.
+
 Remaining before release:
 
 - **Parallel-butt ends.** `WallEndAnalyzer` rejects parallel neighbours as
@@ -84,6 +89,24 @@ Remaining before release:
   Y = 1906.70931. Add the case (parallel neighbour, segment end within
   tolerance, point inside its thickness band) so the fixer stops offering a move
   that opens the joint.
+
+- **Free-end detection ignores Z.** `WallEndAnalyzer` compares plan positions only,
+  so a wall reads `both-ends-connected` when another wall sits directly below or
+  above it. On 1130 Willoughby, `20047517` (PAVILION) was classed connected by
+  BASEMENT walls 354" below it; it is free on its own level and had to be moved by
+  hand. Require overlapping Z ranges.
+
+- **Dimension gate runs after the free-end selection.** `SelectFreeEnd` returns
+  `both-ends-connected` before the `dimension-constrained` check is reached, so a
+  wall that is both connected and dimensioned never reports the dimension.
+  `20047517` carries three 0" linear dimensions and reported the connection
+  status. Run the pinned/group/dimension checks before the free-end selection.
+
+- **0" dimensions pin an end silently.** A 0" linear dimension to a sketch model
+  line holds a wall end: setting `20047517`'s low end to 1800.75" committed at
+  **1800.5"**, because the end is dimensioned flush to a model line there. It
+  landed on the lattice anyway, so it was accepted. Either skip such walls with a
+  distinct reason (`dimension-locked-end`) or report the constraint in the audit.
 
 - **Beams.** `OST_StructuralFraming` shares the `LocationCurve`+`Line` shape; the
   blocker is that beam ends usually land on columns or other beams, so
