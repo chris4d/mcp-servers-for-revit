@@ -85,24 +85,26 @@ jobs:
       # DeployCommandSet targets copy DLLs into the plugin AddIn layout
       # that the release zips are built from - without this step the
       # published zips would be missing DwgCommandSet/OffAxisCommandSet.
-      # Mirrors installer/build-installer.ps1's auto-discovery loop.
-      # NOTE: these sets use Revit 2024+ APIs (Floor.SketchId, ElementId
-      # long values) and only compile for R24/R25/R26 - releases for
-      # Revit 2020-2023 ship the core command set only (same as the
-      # fork's own installer has always done).
+      # Mirrors installer/build-installer.ps1's auto-discovery loop. A set only
+      # compiles for the Revit years its csproj declares (SketchCommandSet needs
+      # the Revit 2022 APIs, for example), so an undeclared configuration is
+      # skipped rather than failing the release.
       # ---------------------------------------------------------------
-      - name: Build standalone command sets (Revit 2024-2026)
+      - name: Build standalone command sets (all declared configurations)
         run: |
-          $configs = @('Release R24','Release R25','Release R26')
+          $configs = @('Release R20','Release R21','Release R22','Release R23','Release R24','Release R25','Release R26')
           $commandSets = Get-ChildItem -Directory -Filter '*-commandset'
           foreach ($config in $configs) {
             foreach ($set in $commandSets) {
               $csproj = Get-ChildItem $set.FullName -Filter '*.csproj' | Select-Object -First 1
-              if ($csproj) {
-                Write-Host "Building $($csproj.BaseName) ($config)"
-                dotnet build $csproj.FullName -c $config --verbosity minimal
-                if ($LASTEXITCODE -ne 0) { throw "command set build failed: $($csproj.BaseName) ($config)" }
+              if (-not $csproj) { continue }
+              if (-not (Select-String -Path $csproj.FullName -Pattern $config -SimpleMatch -Quiet)) {
+                Write-Host "Skipping $($csproj.BaseName) ($config) - configuration not declared"
+                continue
               }
+              Write-Host "Building $($csproj.BaseName) ($config)"
+              dotnet build $csproj.FullName -c $config --verbosity minimal
+              if ($LASTEXITCODE -ne 0) { throw "command set build failed: $($csproj.BaseName) ($config)" }
             }
           }
         shell: pwsh
@@ -183,22 +185,39 @@ jobs:
         run: |
           $version = "${{ github.ref_name }}"
           $years = @('2020','2021','2022','2023','2024','2025','2026')
+          $configFor = @{
+            '2020' = 'Release R20'; '2021' = 'Release R21'; '2022' = 'Release R22'
+            '2023' = 'Release R23'; '2024' = 'Release R24'; '2025' = 'Release R25'
+            '2026' = 'Release R26'
+          }
+
+          # Derive the shipped sets from the staged AddIn layout rather than a
+          # hardcoded list: a set that does not declare a Revit year is simply
+          # absent from that year's tree.
+          $setYears = [ordered]@{}
+          foreach ($year in $years) {
+            $cmdRoot = "plugin/bin/AddIn $year $($configFor[$year])/revit_mcp_plugin/Commands"
+            if (-not (Test-Path $cmdRoot)) { continue }
+            foreach ($setDir in Get-ChildItem $cmdRoot -Directory) {
+              if (-not $setYears.Contains($setDir.Name)) { $setYears[$setDir.Name] = @() }
+              $setYears[$setDir.Name] += $year
+            }
+          }
+
           $seedCommands = @()
-          $seedRoot = "plugin/bin/AddIn 2026 Release R26/revit_mcp_plugin/Commands"
-          if (Test-Path $seedRoot) {
-            foreach ($setDir in Get-ChildItem $seedRoot -Directory) {
-              $manifestPath = Join-Path $setDir.FullName 'command.json'
-              if (-not (Test-Path $manifestPath)) { continue }
-              $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
-              foreach ($cmd in @($manifest.commands)) {
-                $seedCommands += [ordered]@{
-                  commandName = $cmd.commandName
-                  description = $cmd.description
-                  assemblyPath = "$($setDir.Name)\{VERSION}\$($cmd.assemblyPath)"
-                  enabled = $false
-                  supportedRevitVersions = @('2024','2025','2026')
-                  developer = $manifest.developer
-                }
+          foreach ($setName in $setYears.Keys) {
+            $firstYear = $setYears[$setName][0]
+            $manifestPath = "plugin/bin/AddIn $firstYear $($configFor[$firstYear])/revit_mcp_plugin/Commands/$setName/command.json"
+            if (-not (Test-Path $manifestPath)) { continue }
+            $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
+            foreach ($cmd in @($manifest.commands)) {
+              $seedCommands += [ordered]@{
+                commandName = $cmd.commandName
+                description = $cmd.description
+                assemblyPath = "$setName\{VERSION}\$($cmd.assemblyPath)"
+                enabled = $false
+                supportedRevitVersions = @($setYears[$setName])
+                developer = $manifest.developer
               }
             }
           }
@@ -217,9 +236,11 @@ jobs:
             version = $version
             supportedRevitYears = $years
             commandSets = [ordered]@{
-              '2020-2023' = @('RevitMCPCommandSet')
-              '2024-2026' = @('DwgCommandSet','RevitMCPCommandSet','OffAxisCommandSet')
+              '2020-2021' = @('DwgCommandSet','RevitMCPCommandSet')
+              '2022-2023' = @('DwgCommandSet','RevitMCPCommandSet','OffAxisCommandSet','SketchCommandSet')
+              '2024-2026' = @('DwgCommandSet','RevitMCPCommandSet','OffAxisCommandSet','SketchCommandSet')
             }
+            commandSetYears = $setYears
             clientConfig = @('Claude Desktop','Cursor','OpenCode 1','OpenCode 2','AnythingLLM')
             assets = $assets
           } | ConvertTo-Json -Depth 8 | Set-Content "release-assets/core-manifest.json" -Encoding UTF8
@@ -238,6 +259,6 @@ jobs:
           append_body: true
           body: |
             ## Windows Installer
-            **`mcp-servers-for-revit-setup.exe`** is a standard Windows installer (Revit 2020-2026): it installs the Revit plugin, lets you choose command sets, and configures AI clients (Claude Desktop, Cursor, opencode, AnythingLLM) when detected. The MCP server is bundled with the installer (no npm `npx` dependency; a portable Node runtime is included). 2020-2023 ship the core command set only; 2024-2026 also include DwgCommandSet and OffAxisCommandSet. The per-Revit-version ZIPs below remain available for manual deployment. The suite installer (SMS Toolkit) is the primary installation vehicle; this standalone installer remains available for testing and piecemeal updates.
+            **`mcp-servers-for-revit-setup.exe`** is a standard Windows installer (Revit 2020-2026): it installs the Revit plugin, lets you choose command sets, and configures AI clients (Claude Desktop, Cursor, opencode, AnythingLLM) when detected. The MCP server is bundled with the installer (no npm `npx` dependency; a portable Node runtime is included). Revit 2020-2021 ship the core and DWG sets; 2022-2026 add the off-axis and sketch sets. The per-Revit-version ZIPs below remain available for manual deployment. The suite installer (SMS Toolkit) is the primary installation vehicle; this standalone installer remains available for testing and piecemeal updates.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
