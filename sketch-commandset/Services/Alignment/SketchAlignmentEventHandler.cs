@@ -75,6 +75,12 @@ namespace SketchCommandSet.Services.Alignment
         public bool PreviewOnly { get; set; } = false;
         public bool IncludeNearMisses { get; set; } = true;
 
+        /// <summary>Also target the end caps of free wall ends (default off).</summary>
+        public bool IncludeWallEnds { get; set; } = false;
+
+        /// <summary>Max distance to a wall end cap; tighter than the face tolerance.</summary>
+        public double EndToleranceInches { get; set; } = 0.5;
+
         public object Result { get; private set; }
 
         public bool WaitForCompletion(int timeoutMilliseconds = 60000)
@@ -110,15 +116,17 @@ namespace SketchCommandSet.Services.Alignment
 
                 AlignOptions options = AlignOptions.FromInches(
                     ToleranceInches, MaxAngleDeg, MinOverlapInches, MaxMoveInches,
-                    DefaultAlreadyAlignedInches, DefaultAmbiguityInches, DefaultMinSegmentInches);
+                    DefaultAlreadyAlignedInches, DefaultAmbiguityInches, DefaultMinSegmentInches,
+                    EndToleranceInches);
 
                 AlignOptions relaxed = AlignOptions.FromInches(
                     ToleranceInches * NearMissMultiplier, MaxAngleDeg, MinOverlapInches, MaxMoveInches,
-                    DefaultAlreadyAlignedInches, DefaultAmbiguityInches, DefaultMinSegmentInches);
+                    DefaultAlreadyAlignedInches, DefaultAmbiguityInches, DefaultMinSegmentInches,
+                    EndToleranceInches * NearMissMultiplier);
 
                 var preprocessor = new SilentFailuresPreprocessor();
                 var dimConstrained = CollectDimensionConstrained(document);
-                var wallCache = WallFaceCache.Build(document, TargetWalls);
+                var wallCache = WallFaceCache.Build(document, TargetWalls, IncludeWallEnds);
 
                 bool targeted = TargetHosts != null && TargetHosts.Count > 0;
                 var allowedCategories = Categories == null || Categories.Count == 0
@@ -172,6 +180,8 @@ namespace SketchCommandSet.Services.Alignment
                     ToleranceInches = ToleranceInches,
                     MaxAngleDeg = MaxAngleDeg,
                     MaxMoveInches = MaxMoveInches,
+                    IncludeWallEnds = IncludeWallEnds,
+                    EndToleranceInches = IncludeWallEnds ? EndToleranceInches : (double?)null,
                     MaxElementsPerRun = MaxElementsPerRun,
                     Truncated = truncated,
                     UnsupportedCategories = unsupported.Count > 0 ? unsupported : null,

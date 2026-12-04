@@ -18,6 +18,12 @@ namespace SketchCommandSet.Services.Alignment
         public XYZ End { get; set; }
         public double Width { get; set; }
         public BoundingBoxXYZ Bounds { get; set; }
+
+        /// <summary>True for an end cap: the plane across the wall at a free end.</summary>
+        public bool IsEndCap { get; set; }
+
+        /// <summary>For an end cap, true when it sits at the wall's start point rather than its end.</summary>
+        public bool EndCapAtStart { get; set; }
     }
 
     /// <summary>
@@ -33,6 +39,12 @@ namespace SketchCommandSet.Services.Alignment
         /// <summary>End caps run across the wall; long faces run along it.</summary>
         private const double AxisParallelTolerance = 0.999;
 
+        /// <summary>A face this close to perpendicular to the wall axis is an end cap.</summary>
+        private const double EndCapPerpendicularTolerance = 0.01;
+
+        /// <summary>How close another wall must be to count as sharing an endpoint (1/4 in).</summary>
+        private const double JoinToleranceFt = 0.02;
+
         /// <summary>Vertical slack when deciding whether a wall reaches the sketch plane.</summary>
         private const double PlaneZToleranceFt = 1.0;
 
@@ -41,9 +53,12 @@ namespace SketchCommandSet.Services.Alignment
         public int CurvedWallsSkipped { get; private set; }
         public int WallsWithoutFaces { get; private set; }
 
-        public static WallFaceCache Build(Document document, ICollection<int> wallIds)
+        public static WallFaceCache Build(Document document, ICollection<int> wallIds, bool includeWallEnds = false)
         {
             var cache = new WallFaceCache();
+
+            // Built only when end caps are requested: it walks every wall and every column once.
+            WallEndExposure exposure = includeWallEnds ? new WallEndExposure(document, JoinToleranceFt) : null;
 
             var options = new Options
             {
@@ -78,6 +93,17 @@ namespace SketchCommandSet.Services.Alignment
                 double width = 0.0;
                 try { width = wall.Width; } catch { width = 0.0; }
 
+                double wallLength = 0.0;
+                try { wallLength = axis.Length; } catch { wallLength = 0.0; }
+
+                bool startExposed = true, endExposed = true;
+                if (exposure != null && wallLength > 1e-9)
+                {
+                    double angleDeg = Math.Atan2(wallDir.Y, wallDir.X) * (180.0 / Math.PI);
+                    startExposed = exposure.IsExposed(axis.GetEndPoint(0), id, angleDeg);
+                    endExposed = exposure.IsExposed(axis.GetEndPoint(1), id, angleDeg);
+                }
+
                 string typeName = ElementInfo.SafeTypeName(document, wall);
                 BoundingBoxXYZ bounds = ElementInfo.SafeBounds(wall);
 
@@ -104,7 +130,22 @@ namespace SketchCommandSet.Services.Alignment
 
                         XYZ faceDir = Unit(new XYZ(-normal.Y, normal.X, 0));
                         if (faceDir == null) continue;
-                        if (Math.Abs(faceDir.DotProduct(wallDir)) < AxisParallelTolerance) continue;
+
+                        double axisDot = Math.Abs(faceDir.DotProduct(wallDir));
+                        bool sideFace = axisDot >= AxisParallelTolerance;
+                        bool endCap = !sideFace && axisDot <= EndCapPerpendicularTolerance;
+                        if (!sideFace && !(includeWallEnds && endCap)) continue;
+
+                        bool endCapAtStart = false;
+                        if (endCap)
+                        {
+                            double s = (planar.Origin - axis.GetEndPoint(0)).DotProduct(wallDir);
+                            endCapAtStart = s < wallLength * 0.5;
+
+                            // A joined corner, a T-join or a column buries the cap, so it is not a
+                            // face a sketch edge can legitimately align to.
+                            if (endCapAtStart ? !startExposed : !endExposed) continue;
+                        }
 
                         // Coplanar duplicates come from multi-solid wall geometry; they are
                         // equivalent targets, so collapse them.
@@ -123,7 +164,9 @@ namespace SketchCommandSet.Services.Alignment
                             Start = axis.GetEndPoint(0),
                             End = axis.GetEndPoint(1),
                             Width = width,
-                            Bounds = bounds
+                            Bounds = bounds,
+                            IsEndCap = endCap,
+                            EndCapAtStart = endCapAtStart
                         });
                         added++;
                     }
@@ -176,11 +219,28 @@ namespace SketchCommandSet.Services.Alignment
 
                 // The face runs past the location curve at joined corners; allow half a width.
                 double half = face.Width * 0.5;
-                XYZ from = face.Start - face.WallDir * half;
-                XYZ to = face.End + face.WallDir * half;
 
-                double t1 = (context.To2D(from) - origin2).Dot(dir2);
-                double t2 = (context.To2D(to) - origin2).Dot(dir2);
+                double t1, t2;
+                if (face.IsEndCap)
+                {
+                    // A cap spans the wall thickness, centred on the location curve, so its extent
+                    // is measured across the wall rather than along it.
+                    XYZ axisPoint = face.EndCapAtStart ? face.Start : face.End;
+                    double t0 = (context.To2D(axisPoint) - origin2).Dot(dir2);
+                    t1 = t0 - half;
+                    t2 = t0 + half;
+                }
+                else
+                {
+                    XYZ from = face.Start - face.WallDir * half;
+                    XYZ to = face.End + face.WallDir * half;
+                    t1 = (context.To2D(from) - origin2).Dot(dir2);
+                    t2 = (context.To2D(to) - origin2).Dot(dir2);
+                }
+
+                string label = face.WallTypeName == null
+                    ? "wall " + face.WallId
+                    : "wall " + face.WallId + " (" + face.WallTypeName + ")";
 
                 targets.Add(new TargetLine
                 {
@@ -190,10 +250,9 @@ namespace SketchCommandSet.Services.Alignment
                     ExtentMin = Math.Min(t1, t2),
                     ExtentMax = Math.Max(t1, t2),
                     SourceId = face.WallId,
-                    SourceKind = "Wall",
-                    Label = face.WallTypeName == null
-                        ? "wall " + face.WallId
-                        : "wall " + face.WallId + " (" + face.WallTypeName + ")"
+                    SourceKind = face.IsEndCap ? "WallEnd" : "Wall",
+                    IsEndCap = face.IsEndCap,
+                    Label = face.IsEndCap ? label + " end" : label
                 });
             }
 

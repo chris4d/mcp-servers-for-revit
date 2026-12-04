@@ -91,6 +91,12 @@ namespace SketchCommandSet.Geometry
         public string SourceKind { get; set; }
         public string Label { get; set; }
 
+        /// <summary>
+        /// True when this target is a wall end cap (the plane across the wall at a free end) rather
+        /// than a face running along it. End caps use their own, tighter tolerance.
+        /// </summary>
+        public bool IsEndCap { get; set; }
+
         public TargetLine() { Dir = new Pt2(1.0, 0.0); Normal = new Pt2(0.0, 1.0); }
 
         public double ExtentLength { get { return Math.Max(0.0, ExtentMax - ExtentMin); } }
@@ -120,6 +126,13 @@ namespace SketchCommandSet.Geometry
         /// <summary>Max perpendicular distance from a sketch segment to a target line.</summary>
         public double ToleranceFt = SketchUnits.InchesToFeet(1.0);
 
+        /// <summary>
+        /// Max distance to a wall end cap. Deliberately tighter than <see cref="ToleranceFt"/>:
+        /// an edge that stops a long way short of a wall end is more likely a deliberate setback
+        /// than drafting slop.
+        /// </summary>
+        public double EndCapToleranceFt = SketchUnits.InchesToFeet(0.5);
+
         /// <summary>Max angular difference between the segment and the target (filter only, never rotates).</summary>
         public double MaxAngleDeg = 1.0;
 
@@ -143,11 +156,12 @@ namespace SketchCommandSet.Geometry
 
         public static AlignOptions FromInches(double toleranceIn, double maxAngleDeg, double minOverlapIn,
                                               double maxMoveIn, double alreadyAlignedIn, double ambiguityIn,
-                                              double minSegmentLengthIn)
+                                              double minSegmentLengthIn, double endCapToleranceIn = 0.5)
         {
             return new AlignOptions
             {
                 ToleranceFt = SketchUnits.InchesToFeet(toleranceIn),
+                EndCapToleranceFt = SketchUnits.InchesToFeet(endCapToleranceIn),
                 MaxAngleDeg = maxAngleDeg,
                 MinOverlapFt = SketchUnits.InchesToFeet(minOverlapIn),
                 MaxMoveFt = SketchUnits.InchesToFeet(maxMoveIn),
@@ -277,7 +291,10 @@ namespace SketchCommandSet.Geometry
                     continue;
                 }
 
-                if (dist > o.ToleranceFt) continue;
+                // End caps carry their own, tighter tolerance: an edge that stops well short of a
+                // wall end is more likely a deliberate setback than drafting slop.
+                double tolerance = t.IsEndCap ? o.EndCapToleranceFt : o.ToleranceFt;
+                if (dist > tolerance) continue;
 
                 double sa = t.ParameterOf(seg.A);
                 double sb = t.ParameterOf(seg.B);

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`align_sketch_to_walls`: optional wall-end targets.** `includeWallEnds` (default `false`) adds
+  the end caps of free wall ends as alignment targets, with their own tighter `endToleranceInches`
+  (default `0.5"`). The side-face matcher filters faces to those parallel to the wall axis, so an
+  edge running *across* a wall near its end was previously invisible — on 1130 Willoughby that was
+  a 0.25" edge at wall `19991103`. Ends that meet another wall's endpoint, butt into another wall,
+  or sit inside a column are never targets (mirrors Pass C's `WallEndAnalyzer`). Verified on that
+  model: 47 exposed end caps, **0** at a joined corner, one 0.25" match model-wide.
+
 ## [1.3.2] - 2026-12-04
 
 ### Fixed

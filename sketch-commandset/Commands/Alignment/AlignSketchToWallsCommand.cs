@@ -91,6 +91,21 @@ namespace SketchCommandSet.Commands.Alignment
                         _handler.IncludeNearMisses = value;
                 }
 
+                if (parameters?["includeWallEnds"] != null)
+                {
+                    bool value;
+                    if (bool.TryParse(parameters["includeWallEnds"].ToString(), out value))
+                        _handler.IncludeWallEnds = value;
+                }
+
+                if (parameters?["endToleranceInches"] != null)
+                {
+                    double value;
+                    if (!double.TryParse(parameters["endToleranceInches"].ToString(), out value) || value <= 0.0)
+                        throw new Exception("endToleranceInches must be a positive number");
+                    _handler.EndToleranceInches = value;
+                }
+
                 if (RaiseAndWaitForCompletion(60000))
                 {
                     return _handler.Result;

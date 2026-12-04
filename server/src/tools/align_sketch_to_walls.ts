@@ -54,6 +54,17 @@ export function registerAlignSketchToWallsTool(server: McpServer) {
         .default(true)
         .optional()
         .describe("When true, also report edges that are just outside tolerance (up to 3x) so the tolerance can be tuned (default true)."),
+      includeWallEnds: z
+        .boolean()
+        .default(false)
+        .optional()
+        .describe("When true, also treat the end caps of free wall ends as targets. Ends joined to another wall, butting into one, or buried in a column are never targets (default false)."),
+      endToleranceInches: z
+        .number()
+        .positive()
+        .default(0.5)
+        .optional()
+        .describe("Maximum perpendicular distance from a sketch edge to a wall end cap, in inches (default 0.5). Tighter than toleranceInches because a large gap at a wall end is more likely a deliberate setback."),
       maxElements: z
         .number()
         .int()
@@ -75,6 +86,8 @@ export function registerAlignSketchToWallsTool(server: McpServer) {
             maxMoveInches: args.maxMoveInches ?? 1.0,
             previewOnly: args.previewOnly ?? false,
             includeNearMisses: args.includeNearMisses ?? true,
+            includeWallEnds: args.includeWallEnds ?? false,
+            endToleranceInches: args.endToleranceInches ?? 0.5,
             maxElements: args.maxElements ?? 50,
           });
         });

@@ -430,5 +430,64 @@ namespace SketchCommandSet.Geometry.Tests
             await Assert.That(m.AngleDevDeg).IsEqualTo(0.0).Within(0.001);
             await Assert.That(m.OverlapFt).IsEqualTo(2.0).Within(0.01);
         }
+
+        [Test]
+        public async Task EndCap_WithinItsTighterTolerance_IsMatched()
+        {
+            var seg = new Seg2(P(0, 0), P(0, 12));          // runs across the wall
+            var targets = new[]
+            {
+                new TargetLine
+                {
+                    Origin = P(In(0.25), 0), Dir = P(0, 1), Normal = P(1, 0),
+                    ExtentMin = 0, ExtentMax = 12, SourceId = 77, SourceKind = "WallEnd", IsEndCap = true
+                }
+            };
+
+            SegmentMatch m = SketchAlignCore.MatchSegment(0, seg, targets, Options());
+            await Assert.That(m.Status).IsEqualTo(MatchStatus.Matched);
+            await Assert.That(m.DistanceFt).IsEqualTo(In(0.25)).Within(In(0.001));
+        }
+
+        [Test]
+        public async Task EndCap_BeyondItsTighterTolerance_IsNotMatched()
+        {
+            // 0.75in is inside the 1in face tolerance but outside the 0.5in end-cap tolerance.
+            var seg = new Seg2(P(0, 0), P(0, 12));
+            var targets = new[]
+            {
+                new TargetLine
+                {
+                    Origin = P(In(0.75), 0), Dir = P(0, 1), Normal = P(1, 0),
+                    ExtentMin = 0, ExtentMax = 12, SourceId = 77, SourceKind = "WallEnd", IsEndCap = true
+                }
+            };
+
+            SegmentMatch m = SketchAlignCore.MatchSegment(0, seg, targets, Options());
+            await Assert.That(m.Status).IsEqualTo(MatchStatus.NoTarget);
+
+            // The same geometry as a side face is matched, which is the whole point of the split.
+            targets[0].IsEndCap = false;
+            SegmentMatch asFace = SketchAlignCore.MatchSegment(0, seg, targets, Options());
+            await Assert.That(asFace.Status).IsEqualTo(MatchStatus.Matched);
+        }
+
+        [Test]
+        public async Task EndCap_ToleranceIsConfigurable()
+        {
+            var seg = new Seg2(P(0, 0), P(0, 12));
+            var targets = new[]
+            {
+                new TargetLine
+                {
+                    Origin = P(In(0.75), 0), Dir = P(0, 1), Normal = P(1, 0),
+                    ExtentMin = 0, ExtentMax = 12, SourceId = 77, SourceKind = "WallEnd", IsEndCap = true
+                }
+            };
+
+            AlignOptions o = AlignOptions.FromInches(1.0, 1.0, 6.0, 1.0, 0.01, 0.01, 0.0625, endCapToleranceIn: 1.0);
+            SegmentMatch m = SketchAlignCore.MatchSegment(0, seg, targets, o);
+            await Assert.That(m.Status).IsEqualTo(MatchStatus.Matched);
+        }
     }
 }
