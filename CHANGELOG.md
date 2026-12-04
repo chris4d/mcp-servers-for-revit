@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-04
+
+### Fixed
+
+- **Sketch alignment failed on any run with more than one floor.** `Execute` commits one
+  transaction per host, but candidate collection returned a lazy `Concat` over three
+  `FilteredElementCollector`s. The first commit invalidated the iterator, so the second floor
+  threw *"The iterator cannot proceed due to changes made to the Element table"*; a single
+  target never hit it because the iterator was already exhausted. Candidates are now
+  materialized before the loop. Found by the first model-wide run (272 floors → 17 floors,
+  62 lines, every targeted line verified at 0.000000" afterwards, and a repeat sweep reports
+  nothing left to do).
+
+### Changed
+
+- Batch guidance for large models: 3–4 hosts per call. A client timeout does **not** cancel
+  Revit-side work, so a timed-out run keeps committing — wait for the document to be idle
+  before retrying, or the next call collides with the running handler.
+
 ## [1.3.0] - 2026-12-02
 
 ### Added
@@ -313,7 +332,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release workflow builds the installer for Revit 2024-2026 and no longer
   publishes the fork-broken npm package (`2d4effd`).
 
-[Unreleased]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.2.2...v1.3.0
 [1.2.2]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.1.9...v1.2.1
