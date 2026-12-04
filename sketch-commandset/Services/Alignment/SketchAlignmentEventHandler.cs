@@ -200,7 +200,7 @@ namespace SketchCommandSet.Services.Alignment
             return null;
         }
 
-        private static IEnumerable<Element> CollectCandidates(Document document)
+        private static IReadOnlyList<Element> CollectCandidates(Document document)
         {
             // Deliberately broad: the adapter's Supports() is the authority, so adding a new
             // sketch-based host does not require touching candidate collection.
@@ -211,7 +211,11 @@ namespace SketchCommandSet.Services.Alignment
             var roofs = new FilteredElementCollector(document).OfClass(typeof(FootPrintRoof))
                 .WhereElementIsNotElementType().Cast<Element>();
 
-            return floors.Concat(ceilings).Concat(roofs);
+            // Materialized on purpose. Execute() commits one transaction per host, and a live
+            // FilteredElementCollector iterator throws "The iterator cannot proceed due to
+            // changes made to the Element table" as soon as the first commit lands. That only
+            // shows up on multi-floor runs - a single target finishes iterating first.
+            return floors.Concat(ceilings).Concat(roofs).ToList();
         }
 
         private static HashSet<int> CollectDimensionConstrained(Document document)

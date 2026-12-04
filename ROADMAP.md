@@ -150,11 +150,28 @@ Three bugs the live run caught and fixed:
 - **Already-aligned before ambiguous.** A 0.001" edge between two thin-wall faces
   reported `Ambiguous`. Ordering fixed.
 
+**Model-wide application validated (4 Dec 2026).** Applied to all 17 floors the
+full sweep flagged (62 lines, 1 LargeFix) on the 272-floor model, in batches of
+three. Independent re-measurement of all 17 floors afterwards: every targeted
+line at **0.000000"** from its wall face, closure gap 0, curves exactly on the
+sketch plane. A final full sweep reports 0 previews and 0 lines across 272
+floors, so the operation is idempotent.
+
+Two defects surfaced only because this was a *multi-floor* run:
+
+- **Lazy collector across a commit.** `CollectCandidates` returned a lazy
+  `Concat` of three `FilteredElementCollector`s, so the second host threw
+  *"The iterator cannot proceed due to changes made to the Element table"*.
+  Fixed by materializing with `ToList()`.
+- **Timeout is not a cancel.** An 11-floor call exceeded the client timeout and
+  kept committing inside Revit; retrying against the still-running handler
+  produced the same iterator error. Batch 3–4 hosts per call, and never retry
+  until the document is idle.
+
 Remaining after v1.3.0:
 
-- **Model-wide application has not been run** — one floor written so far. Preview
-  is the safe first call: `previewOnly` defaults to false and `maxElements` to 50,
-  while the model has 105 eligible floors.
+- **One transaction per host, so a model-wide run is one undo step per floor**
+  (17 presses here). Worth offering a single-transaction batch mode.
 - **Ceiling / FootPrintRoof adapters.** Same code path; the plane-local core
   already handles sloped roof planes (proven by the rotated-frame test). Write
   them, keep `categories` gated to `Floor`, enable after floors pass live.
