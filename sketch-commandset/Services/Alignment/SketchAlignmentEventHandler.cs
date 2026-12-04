@@ -218,6 +218,23 @@ namespace SketchCommandSet.Services.Alignment
             return floors.Concat(ceilings).Concat(roofs).ToList();
         }
 
+        /// <summary>
+        /// Built-in category id of "Automatic Sketch Dimensions" (OST_WeakDims), the subcategory
+        /// Revit uses for the dimensions it generates itself to keep a sketch constrained. They
+        /// are not design intent and re-solve when the geometry moves, so they must not gate a
+        /// fix. Compared by id rather than the enum member so this compiles on every targeted
+        /// Revit version; built-in category ids are stable.
+        /// </summary>
+        private const int AutomaticSketchDimensionCategoryId = -2000261;
+
+        private static bool IsAutomaticSketchDimension(Dimension dim)
+        {
+            Category category = dim.Category;
+            if (category == null) return false;
+            try { return category.Id.GetIntValue() == AutomaticSketchDimensionCategoryId; }
+            catch { return false; }
+        }
+
         private static HashSet<int> CollectDimensionConstrained(Document document)
         {
             var ids = new HashSet<int>();
@@ -225,6 +242,11 @@ namespace SketchCommandSet.Services.Alignment
             {
                 foreach (Dimension dim in new FilteredElementCollector(document).OfClass(typeof(Dimension)).Cast<Dimension>())
                 {
+                    // Revit's own automatic sketch dimensions are generated per sketch and are
+                    // unlocked by default; ignore them unless the user has explicitly locked one
+                    // (a locked dimension is a real constraint regardless of who created it).
+                    if (IsAutomaticSketchDimension(dim) && !dim.IsLocked) continue;
+
                     ReferenceArray references = dim.References;
                     if (references == null) continue;
                     for (int i = 0; i < references.Size; i++)
@@ -283,7 +305,7 @@ namespace SketchCommandSet.Services.Alignment
             int dimensionedCurves = CountDimensionedSketchCurves(context, dimConstrained);
             if (dimensionedCurves > 0)
             {
-                report.Status = "SKIP - " + dimensionedCurves + " sketch curve(s) dimensioned";
+                report.Status = "SKIP - " + dimensionedCurves + " sketch curve(s) constrained by a dimension";
                 return report;
             }
 
