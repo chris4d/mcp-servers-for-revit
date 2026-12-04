@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-04
+
 ### Added
 
 - **`align_sketch_to_walls`: optional wall-end targets.** `includeWallEnds` (default `false`) adds
@@ -15,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   edge running *across* a wall near its end was previously invisible — on 1130 Willoughby that was
   a 0.25" edge at wall `19991103`. Ends that meet another wall's endpoint, butt into another wall,
   or sit inside a column are never targets (mirrors Pass C's `WallEndAnalyzer`). Verified on that
-  model: 47 exposed end caps, **0** at a joined corner, one 0.25" match model-wide.
+  model: 47 exposed end caps, **0** at a joined corner, one 0.25" match model-wide, and that edge
+  landed at 0.0000" with closure gap 0.
 
 ## [1.3.2] - 2026-12-04
 
@@ -355,7 +358,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release workflow builds the installer for Revit 2024-2026 and no longer
   publishes the fork-broken npm package (`2d4effd`).
 
-[Unreleased]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.3.2...HEAD
+[Unreleased]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.3.2...v1.4.0
 [1.3.2]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.3.1...v1.3.2
 [1.3.1]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.2.2...v1.3.0
