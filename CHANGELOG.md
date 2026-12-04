@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-04
+
+### Fixed
+
+- **Sketch alignment treated Revit's automatic sketch dimensions as user constraints.** Revit
+  generates *weak* dimensions for every sketch (`OST_WeakDims`, category id -2000261, subcategory
+  "Automatic Sketch Dimensions"), unlocked and with no owner view. The constraint gate counted all
+  of them, so a floor whose only dimensions were automatic was skipped even though nothing
+  constrained it — on 1130 Willoughby they outnumber real dimensions 14,736 to 1,513. The gate now
+  ignores weak dimensions unless `IsLocked` is true, since a locked automatic dimension is a real
+  constraint. Effect on that model: 1 floor / 4 lines → **4 floors / 19 lines** at default
+  thresholds, all verified at 0.000000" against their target wall faces afterwards.
+
 ## [1.3.1] - 2026-12-04
 
 ### Fixed
@@ -332,7 +345,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release workflow builds the installer for Revit 2024-2026 and no longer
   publishes the fork-broken npm package (`2d4effd`).
 
-[Unreleased]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.3.2...HEAD
+[1.3.2]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.3.1...v1.3.2
 [1.3.1]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.2.2...v1.3.0
 [1.2.2]: https://github.com/chris4d/mcp-servers-for-revit/compare/v1.2.1...v1.2.2
