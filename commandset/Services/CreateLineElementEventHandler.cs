@@ -26,9 +26,6 @@ namespace RevitMCPCommandSet.Services
         public AIResult<List<int>> Result { get; private set; }
         private List<string> _warnings = new List<string>();
 
-        public string _wallName = "Generic - ";
-        public string _ductName = "Rectangular Duct - ";
-
         /// <summary>
         /// Sets the creation parameters
         /// </summary>
@@ -278,113 +275,6 @@ namespace RevitMCPCommandSet.Services
         public string GetName()
         {
             return "Create Line-Based Elements";
-        }
-
-        /// <summary>
-        /// Creates or gets a wall type with the specified thickness
-        /// </summary>
-        /// <param name="doc">Revit document</param>
-        /// <param name="width">Width (ft)</param>
-        /// <returns></returns>
-        /// <exception cref="InvalidOperationException"></exception>
-        private WallType CreateOrGetWallType(Document doc, double width = 200 / 304.8)
-        {
-            // If no valid type exists
-            // First look for an architectural wall type with the specified thickness
-            WallType existingType = new FilteredElementCollector(doc)
-                                    .OfClass(typeof(WallType))
-                                    .Cast<WallType>()
-                                    .FirstOrDefault(w => w.Name == $"{_wallName}{width * 304.8}mm");
-            if (existingType != null)
-                return existingType;
-
-            // If not found, create a new wall type based on a basic wall
-            WallType baseWallType = new FilteredElementCollector(doc)
-                                    .OfClass(typeof(WallType))
-                                    .Cast<WallType>()
-                                    .FirstOrDefault(w => w.Name.Contains("常规")); ;
-            if (baseWallType == null)
-            {
-                baseWallType = new FilteredElementCollector(doc)
-                                    .OfClass(typeof(WallType))
-                                    .Cast<WallType>()
-                                    .FirstOrDefault(); ;
-            }
-
-            if (baseWallType == null)
-                throw new InvalidOperationException("No usable wall type found");
-
-            // Duplicate the wall type
-            WallType newWallType = null;
-            newWallType = baseWallType.Duplicate($"{_wallName}{width * 304.8}mm") as WallType;
-
-            // Set the wall thickness
-            CompoundStructure cs = newWallType.GetCompoundStructure();
-            if (cs != null)
-            {
-                // Get the material ID of the original layer
-                ElementId materialId = cs.GetLayers().First().MaterialId;
-
-                // Create the new single-layer structure
-                CompoundStructureLayer newLayer = new CompoundStructureLayer(
-                    width,  // Width (converted to feet)
-                    MaterialFunctionAssignment.Structure,  // Function assignment
-                    materialId  // Material ID
-                );
-
-                // Create the new compound structure
-                IList<CompoundStructureLayer> newLayers = new List<CompoundStructureLayer> { newLayer };
-                cs.SetLayers(newLayers);
-
-                // Apply the new compound structure
-                newWallType.SetCompoundStructure(cs);
-            }
-            return newWallType;
-        }
-
-        /// <summary>
-        /// Creates or gets a duct type with the specified dimensions
-        /// </summary>
-        /// <param name="doc">Revit document</param>
-        /// <param name="width">Width (ft)</param>
-        /// <param name="height">Height (ft)</param>
-        /// <returns>The duct type</returns>
-        private DuctType CreateOrGetDuctType(Document doc, double width, double height)
-        {
-            string typeName = $"{_ductName}{width * 304.8}x{height * 304.8}mm";
-
-            // First look for a duct type with the specified dimensions
-            DuctType existingType = new FilteredElementCollector(doc)
-                                    .OfClass(typeof(DuctType))
-                                    .Cast<DuctType>()
-                                    .FirstOrDefault(d => d.Name == typeName && d.Shape == ConnectorProfileType.Rectangular);
-
-            if (existingType != null)
-                return existingType;
-
-            // If not found, create a new duct type based on an existing rectangular duct type
-            DuctType baseDuctType = new FilteredElementCollector(doc)
-                                    .OfClass(typeof(DuctType))
-                                    .Cast<DuctType>()
-                                    .FirstOrDefault(d => d.Shape == ConnectorProfileType.Rectangular);
-
-            if (baseDuctType == null)
-                throw new InvalidOperationException("No usable rectangular duct type found");
-
-            // Duplicate the duct type
-            DuctType newDuctType = baseDuctType.Duplicate(typeName) as DuctType;
-
-            // Set the duct size parameters
-            Parameter widthParam = newDuctType.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM);
-            Parameter heightParam = newDuctType.get_Parameter(BuiltInParameter.RBS_CURVE_HEIGHT_PARAM);
-
-            if (widthParam != null && heightParam != null)
-            {
-                widthParam.Set(width);
-                heightParam.Set(height);
-            }
-
-            return newDuctType;
         }
 
     }

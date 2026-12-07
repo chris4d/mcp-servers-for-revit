@@ -124,7 +124,7 @@ public class CreateDimensionEventHandler : IExternalEventHandler, IWaitableExter
                               )
                             : new XYZ(
                                 (startPoint.X + endPoint.X) / 2,
-                                (startPoint.Y + endPoint.Y) / 2 + 1.0,
+                                (startPoint.Y + endPoint.Y) / 2 + dimInfo.LineOffsetMm / 304.8,
                                 (startPoint.Z + endPoint.Z) / 2
                               );
 
@@ -164,8 +164,8 @@ public class CreateDimensionEventHandler : IExternalEventHandler, IWaitableExter
 
                             // Pick references from geometry in the view at those points
                             var refArray = new ReferenceArray();
-                            var startRef = FindReferenceAtPoint(view, startPoint, dimDirection);
-                            var endRef = FindReferenceAtPoint(view, endPoint, dimDirection);
+                            var startRef = FindReferenceAtPoint(view, startPoint, dimDirection, dimInfo.ReferenceSearchRadiusMm / 304.8);
+                            var endRef = FindReferenceAtPoint(view, endPoint, dimDirection, dimInfo.ReferenceSearchRadiusMm / 304.8);
 
                             if (startRef != null && endRef != null)
                             {
@@ -400,7 +400,7 @@ public class CreateDimensionEventHandler : IExternalEventHandler, IWaitableExter
     /// <param name="point">Point to search at</param>
     /// <param name="dimensionDirection">Direction of the dimension line</param>
     /// <returns>Reference or null</returns>
-    private Reference FindReferenceAtPoint(View view, XYZ point, XYZ dimensionDirection = null)
+    private Reference FindReferenceAtPoint(View view, XYZ point, XYZ dimensionDirection = null, double searchRadiusFt = 5.0)
     {
         // In a non-3D view, we can't easily use ReferenceIntersector
         // Instead, we'll use a different approach based on view type
@@ -454,7 +454,7 @@ public class CreateDimensionEventHandler : IExternalEventHandler, IWaitableExter
             }
 
             // If we found a close enough element, get a geometric face reference
-            if (closestElement != null && minDistance < 5.0) // 5 feet tolerance
+            if (closestElement != null && minDistance < searchRadiusFt)
             {
                 var refs = GetReferences(closestElement, view, dimensionDirection);
                 if (refs.Count > 0)

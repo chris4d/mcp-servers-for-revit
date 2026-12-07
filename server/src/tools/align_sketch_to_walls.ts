@@ -72,6 +72,24 @@ export function registerAlignSketchToWallsTool(server: McpServer) {
         .default(50)
         .optional()
         .describe("Maximum number of host elements to process in a single run (default 50)."),
+      alreadyAlignedInches: z
+        .number()
+        .min(0)
+        .default(0.01)
+        .optional()
+        .describe("Below this distance an edge counts as already on the face and is reported AlreadyAligned instead of moved, in inches (default 0.01). Raise it to stop the tool nudging edges you consider close enough."),
+      ambiguityInches: z
+        .number()
+        .min(0)
+        .default(0.01)
+        .optional()
+        .describe("Two opposing faces within this distance of an edge make the match ambiguous, so the edge is skipped rather than guessed, in inches (default 0.01). Raise it to skip more thin-wall cases."),
+      minSegmentInches: z
+        .number()
+        .positive()
+        .default(0.0625)
+        .optional()
+        .describe("Shortest sketch segment allowed after re-closure, in inches (default 0.0625 = 1/16\"). A solution that would collapse a segment below this skips the host."),
     },
     async (args, _extra) => {
       try {
@@ -89,6 +107,9 @@ export function registerAlignSketchToWallsTool(server: McpServer) {
             includeWallEnds: args.includeWallEnds ?? false,
             endToleranceInches: args.endToleranceInches ?? 0.5,
             maxElements: args.maxElements ?? 50,
+            alreadyAlignedInches: args.alreadyAlignedInches ?? 0.01,
+            ambiguityInches: args.ambiguityInches ?? 0.01,
+            minSegmentInches: args.minSegmentInches ?? 0.0625,
           });
         });
 

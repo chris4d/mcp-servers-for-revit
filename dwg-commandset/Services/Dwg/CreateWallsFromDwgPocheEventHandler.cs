@@ -45,34 +45,28 @@ namespace RevitMCPCommandSet.Services.Dwg
         public long LevelId { get; set; } = -1;
         public int MaxWalls { get; set; } = 200;
 
-        // Tunables (internal; revisit per-DWG if needed).
-        private const double MinWallThicknessFt = 2.0 / 12.0; // 2"
-        private const double RunAngleTolDeg = 2.0;             // consecutive-edge collinearity in a loop
-        private const double RailTolFt = 0.05;                 // collinear offset tolerance
-        private const double PairAngleTolDeg = 2.0;            // face pairing parallelism
-        private const double MinOverlapFrac = 0.7;
-        private const double ClusterAngleTolRad = 2.0 * Math.PI / 180.0; // piece clustering
-        private const double MergeGapFt = 0.5;                 // silent merge gap (drafting slop)
-        private const double LoopCloseTolFt = 0.01;
-        private const double MinRunFt = 0.3;                   // debris threshold for a face run
-        private const double JambSnapFt = 0.35;
+        /// <summary>
+        /// Longest collinear gap, in feet, bridged as a door opening: walls are placed continuous
+        /// across the opening and the door is inserted later. 0 disables bridging entirely.
+        /// </summary>
+        public double MaxOpeningGapFt { get; set; } = 8.0;
 
-        // Opening bridging: walls are placed continuous across door openings
-        // (doors get inserted later and cut real openings). A collinear gap on
-        // the same rail up to MaxOpeningGapFt (doors incl. jamb trim; large
-        // double doors) is bridged when both flanking pieces agree on measured
-        // thickness AND a short perpendicular jamb run (the opening face)
-        // brackets the gap. Gaps without jamb evidence stay separate.
-        private const double MaxOpeningGapFt = 8.0;   // max bridged door opening
-        private const double BridgeThicknessTolFt = 0.05; // same-wall thickness agreement
-        private const double JambRatio = 0.35;        // short run vs neighbor lengths
-        private const double JambPerpMinDeg = 60.0;   // jamb-vs-neighbor perpendicularity floor
-        private const double JambSiblingParallelTolDeg = 10.0; // sibling runs face each other
-        private const double JambSiblingLenTol = 0.25;  // near-equal lengths (both span the band)
-        private const double BridgeJambSnapFt = 0.6;  // jamb midpoint may sit near a gap edge
-        private const double PocheProximityFt = 0.15; // midline may sit this far outside a hatch patch (multi-wythe seam)
-        private const double PocketSlotDepthFt = 0.5; // pocket strips are thinner than this
-        private const double SliverRailTolFt = 0.1;   // sliver rail may sit this far outside the host band edge
+        /// <summary>Face-pairing parallelism gate, in degrees.</summary>
+        public double PairAngleTolDeg { get; set; } = 2.0;
+
+        /// <summary>Minimum along-overlap fraction of the shorter face for a pair to count.</summary>
+        public double MinOverlapFrac { get; set; } = 0.7;
+
+        /// <summary>
+        /// Collinear chain gap treated as drafting slop and merged silently, in feet. Larger gaps
+        /// need bridge evidence (see <see cref="MaxOpeningGapFt"/>).
+        /// </summary>
+        public double MergeGapFt { get; set; } = 3.0;
+
+        // The remaining geometry tunables (run collinearity, rail offsets, jamb ratios, dedup
+        // bands, pocket-strip rule) live in PochePipelineOptions. They are deliberately not
+        // exposed: they are tuned as a set and incoherent combinations regress wall extraction.
+        private const double JambSnapFt = 0.35; // a point this close to a door jamb counts as bracketed
 
         public object Result { get; private set; }
 
@@ -220,7 +214,14 @@ namespace RevitMCPCommandSet.Services.Dwg
                 var geoLoops = faceGroups
                     .Select(g => g.Select(l => l.Select(p => new Pt(p.X, p.Y)).ToList()).ToList())
                     .ToList();
-                var gopt = new PochePipelineOptions { MaxWallThicknessFt = MaxWallThicknessFt };
+                var gopt = new PochePipelineOptions
+                {
+                    MaxWallThicknessFt = MaxWallThicknessFt,
+                    MaxOpeningGapFt = MaxOpeningGapFt,
+                    PairAngleTolDeg = PairAngleTolDeg,
+                    MinOverlapFrac = MinOverlapFrac,
+                    MergeGapFt = MergeGapFt,
+                };
                 var swPipeline = System.Diagnostics.Stopwatch.StartNew();
                 var pipe = PocheGeometryCore.RunPipeline(geoLoops, gopt);
                 pipelineMs = swPipeline.ElapsedMilliseconds;
@@ -477,6 +478,14 @@ namespace RevitMCPCommandSet.Services.Dwg
                     ["pocheLayer"] = layerFilter ?? "(all layers)",
                     ["level"] = new Dictionary<string, object> { ["id"] = DwgCurveSource.IdValue(level), ["name"] = level.Name },
                     ["heightFt"] = HeightFt,
+                    ["options"] = new Dictionary<string, object>
+                    {
+                        ["maxWallThicknessFt"] = MaxWallThicknessFt,
+                        ["maxOpeningGapFt"] = MaxOpeningGapFt,
+                        ["pairAngleTolDeg"] = PairAngleTolDeg,
+                        ["minOverlapFrac"] = MinOverlapFrac,
+                        ["mergeGapFt"] = MergeGapFt
+                    },
                     ["flatSolids"] = flatSolids,
                     ["facesInspected"] = facesInspected,
                     ["facesKept"] = facesKept,

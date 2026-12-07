@@ -58,9 +58,24 @@ namespace SketchCommandSet.Services.Alignment
         private const double LargeFixThresholdInches = 0.5;
         private const double NearMissMultiplier = 3.0;
         private const double ClosureToleranceFt = 0.001;
-        private const double DefaultAlreadyAlignedInches = 0.01;
-        private const double DefaultAmbiguityInches = 0.01;
-        private const double DefaultMinSegmentInches = 0.0625;
+
+        /// <summary>
+        /// Below this distance an edge counts as already on the face, so it is reported
+        /// AlreadyAligned and never moved. Raising it widens the "nothing to do" band.
+        /// </summary>
+        public double AlreadyAlignedInches { get; set; } = 0.01;
+
+        /// <summary>
+        /// Two opposing faces within this distance of the edge make the match ambiguous, so the
+        /// edge is skipped rather than guessed. Raising it skips more thin-wall cases.
+        /// </summary>
+        public double AmbiguityInches { get; set; } = 0.01;
+
+        /// <summary>
+        /// Shortest sketch segment allowed after re-closure, in inches (default 1/16"). A solution
+        /// that would collapse a segment below this skips the host.
+        /// </summary>
+        public double MinSegmentInches { get; set; } = 0.0625;
 
         private readonly ManualResetEvent _resetEvent = new ManualResetEvent(false);
 
@@ -116,12 +131,12 @@ namespace SketchCommandSet.Services.Alignment
 
                 AlignOptions options = AlignOptions.FromInches(
                     ToleranceInches, MaxAngleDeg, MinOverlapInches, MaxMoveInches,
-                    DefaultAlreadyAlignedInches, DefaultAmbiguityInches, DefaultMinSegmentInches,
+                    AlreadyAlignedInches, AmbiguityInches, MinSegmentInches,
                     EndToleranceInches);
 
                 AlignOptions relaxed = AlignOptions.FromInches(
                     ToleranceInches * NearMissMultiplier, MaxAngleDeg, MinOverlapInches, MaxMoveInches,
-                    DefaultAlreadyAlignedInches, DefaultAmbiguityInches, DefaultMinSegmentInches,
+                    AlreadyAlignedInches, AmbiguityInches, MinSegmentInches,
                     EndToleranceInches * NearMissMultiplier);
 
                 var preprocessor = new SilentFailuresPreprocessor();

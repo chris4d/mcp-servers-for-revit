@@ -36,14 +36,14 @@ The 12 commands live in `offaxis-commandset/` and are exposed as MCP tools:
 |---|---|---|---|
 | `detect_off_axis_hybrid` | Detector | Warning-driven fast detection (uses Revit `Document.GetWarnings()`) | (none) |
 | `detect_off_axis_lines` | Detector | Geometric scan for lines with angular deviation | `minAngleDeg`, `maxAngleDeg` |
-| `detect_spacing_elements` | Detector | 1/4" lattice spacing regularizer detector | `limit` |
+| `detect_spacing_elements` | Detector | Audits every wall/beam against the lattice; reports movable vs immovable, exclusions by reason, and the datum phase per direction family | `limit`, `quantumInches` |
 | `fix_off_axis_walls_and_beams` | Fixer | Snaps walls & structural framing | `elementIds`, `minAngleDeg`, `maxAngleDeg` |
 | `fix_off_axis_grids` | Fixer | Rotates 3D grids about midpoint | `elementIds`, `minAngleDeg`, `maxAngleDeg` |
 | `fix_off_axis_reference_planes` | Fixer | Snaps vertical reference plane normals | `elementIds`, `minAngleDeg`, `maxAngleDeg` |
 | `fix_off_axis_sketches` | Fixer | Ray-ray closed sketch profile solver (Floors/Ceilings/Roofs) | `hostIds`, `lineIds`, `minAngleDeg`, `maxAngleDeg` |
 | `fix_off_axis_inplace` | Fixer | In-place Component Extrusion sketch fixer | `hostIds`, `lineIds`, `minAngleDeg`, `maxAngleDeg` |
 | `fix_off_axis_model_lines` | Fixer | Top-level model line & curve chain solver | `elementIds`, `minAngleDeg`, `maxAngleDeg` |
-| `fix_spacing_elements` | Fixer | Iterative 1/4" lattice regularizer | `elementIds`, `maxMoveInches` |
+| `fix_spacing_elements` | Fixer | Iterative lattice regularizer; quantum configurable (default 1/4"), ties reported `AMBIGUOUS` | `elementIds`, `quantumInches`, `rounding`, `maxMoveInches`, `previewOnly` |
 | `detect_length_elements` | Detector | Along-axis (Pass C) length audit; reports `LengthIsCleanAfter` | `elementIds`, `datum`, `datumGridName`, `quantumInches` |
 | `fix_length_elements` | Fixer | Quantizes wall length by moving the non-connected end | `elementIds`, `datum`, `rounding`, `endPolicy`, `quantumInches`, `previewOnly` |
 
@@ -150,8 +150,11 @@ The following learnings were hard-won during development and remain authoritativ
 
 ### Pass B — 1/4" Lattice Spacing Regularizer
 
-- **Lattice math**: for a segment parallel (±0.1°) to a grid with signed perpendicular offset `p`, phase `φ = p − G·floor(p/G)` (`G = 0.25 in`); nearest lattice line `s_n = φ + G·round((p−φ)/G)`; deviation `= (p − s_n)·12` in. `DeltaIn = 0` ⇔ on-lattice.
-- **Detector exclusions**: pinned; dimension-referenced (walk `Dimension.References`); API-joined (`JoinGeometryUtils.GetJoinedElements`); bbox fully embedded in another wall's XY bbox (±0.02 ft); hosted by a `FamilyInstance` whose host is in wall set; length < 0.5 ft.
+- **Lattice math**: for a segment parallel (±0.1°) to a grid, phase `φ = LatticeMath.PhaseOf(gridP, G)` (`G = quantumInches`, default 0.25 in) — the phase comes from the **grid's own coordinate**, so grid lines are lattice points; nearest lattice line `s_n = φ + G·round((p−φ)/G)`; deviation `= (p − s_n)·12` in. `DeltaIn = 0` ⇔ on-lattice. Both tools take `G` from the request (`quantumInches`, default 1/4"), so a project can regularize onto 1/8", 1/2", 1", etc. without a rebuild — **pass the same quantum to both**, or the audit describes a different lattice than the fixer snaps to.
+- **The self-referential phase bug (fixed)**: the detector used to compute `φ = PhaseOf(p − gridP)` and then measure `p − gridP` against that lattice. The element's own offset *is* the phase, so the residual was **identically zero** — `detect_spacing_elements` could never report anything, which is why it returned `TotalOffLatticeFound: 0` on a model with 253 off-lattice walls. Anchor on the datum (`PhaseOf(gridP)`), never on the offset being measured. Regression test: `GridAnchoredResidual_IsMeasuredFromTheDatum_NotFromTheElementItself`.
+- **Half-quantum ties**: a residual of exactly `G/2` is equidistant from two lattice lines, and the choice changes the spacing to every neighbour. `fix_spacing_elements` reports it as `AMBIGUOUS` and does not move the element unless `rounding` is `lower`/`upper`. This is the 3/8" finish-offset case on a 1/4" lattice (3/8 = 1.5 × 1/4, but 3 × 1/8) — a coarse quantum would otherwise collapse deliberate build-ups. `PhaseDistance` and `SnapAlong` must share one midpoint rule (`AwayFromZero`); with banker's rounding they disagreed at even half-multiples, so `DeltaInBefore` described the opposite direction to the committed move.
+- **Detector exclusions**: pinned; dimension-referenced (walk `Dimension.References`); API-joined (`JoinGeometryUtils.GetJoinedElements`); bbox fully embedded in another wall's XY bbox (±0.02 ft); hosted by a `FamilyInstance` whose host is in wall set; length < 0.5 ft; non-basic wall (curtain/stacked); no matching grid family. The detector audits **every** wall and beam and reports `OnLattice` / `OffLatticeMovable` / `OffLatticeImmovable` plus `ExcludedByReason`, so a zero is never mistaken for a clean model. `DatumReport.PerDirection` echoes each family's phase and `MaxPhaseSpreadIn`.
+- **Fixer skip vocabulary** (mirrors Pass C): `missing`, `pinned`, `dimension-constrained`, `in-group`, `not-basic-wall`, `non-linear`, `AMBIGUOUS`, `EXCEEDS_MAX_MOVE`, `FAIL_ROLLBACK`; summarised in `SkippedByReason`. Each log entry carries the anchoring `DatumGrid`.
 - **Fixer = live recompute, never CSV deltas**: after batch moves, Revit joint cleanup silently steals part of the move. Recompute current `p → φ → s_n →` shift on the fly, snap-commit, re-read, self-correct up to 3 passes.
 - **CRITICAL**: never call `SetProcessingResult(ProceedWithCommit)` when there are no errors — it triggers an infinite failure-processing loop / UI lock / MCP timeout.
 - **Batching**: keep batches to **10–12 element IDs per MCP call** to stay under the 120s window in large models.
@@ -187,6 +190,7 @@ Pass B regularizes a wall **across** its length; Pass C regularizes it **along**
 - **Guardrail**: all recursive geometry walks in `dwg-commandset` must go through `DwgCurveSource.WalkGeometry` (depth cap `MaxGeometryWalkDepth = 50`, optional `GeometryWalkStats`, optional `cancelled` early-exit). `StackOverflowException` is **uncatchable** in .NET — managed try/catch (present in every handler) cannot save the process, so recursion is bounded structurally instead.
 - **Residual risk**: a managed cap cannot prevent recursion *inside a single native call* (`GetInstanceGeometry()` on a pathological nested-block DWG, or `Tessellate()` on a hostile spline). If a user reports a Revit-native crash during DWG extraction again, suspect the DWG itself, not the plugin binding.
 - **Tool params** (v1.1.9+): `extract_dwg_curves` gained `includeTessellation` (default `true`), `maxPointsPerCurve` (default 0 = unlimited, excess points omitted + `tessellatedTruncated` count), `countAll` (default `true`; `false` stops the walk at `maxCurves` so layer totals become partial). Handlers surface `depthCapped` in results when the 50-level cap was hit.
+- **Wall-extraction knobs are request parameters, not consts.** `create_walls_from_dwg_poche` exposes `maxOpeningGapFt` (default 8.0; **0 disables opening bridging**), `pairAngleTolDeg` (2.0), `minOverlapFrac` (0.7) and `mergeGapFt` (3.0); `create_walls_from_dwg_layer` exposes `pairAngleTolDeg` (1.0), `minOverlapFrac` (0.7), `jambStubMaxFt` (2.0) and `mergeGapFt` (0.5). Note the two merge gaps differ on purpose — the poche pipeline chains across a 3 ft drafting gap before it needs bridge evidence. The remaining tunables (rail offsets, jamb ratios, dedup bands, pocket-strip rule) stay internal in `PochePipelineOptions` because they are tuned as a set. The poche handler's old `private const` tunables block was **dead code** (only `MaxWallThicknessFt` was ever read) and its `MergeGapFt = 0.5` contradicted the live 3.0 — deleted, so do not reintroduce consts there; wire through `PochePipelineOptions`.
 
 ### Roslyn Conflict Hygiene (durable)
 
@@ -226,6 +230,11 @@ Second feature set of this fork, in a **separate assembly** (`SketchCommandSet.d
 | `maxMoveInches` | 1.0 | Vertex-movement cap; over-cap ⇒ element skipped |
 | `previewOnly` | false | No transaction |
 | `includeNearMisses` | true | Reports edges between tolerance and 3× tolerance |
+| `includeWallEnds` | false | Treats free wall end caps as targets |
+| `endToleranceInches` | 0.5 | Max distance to an end cap (tighter than `toleranceInches`) |
+| `alreadyAlignedInches` | 0.01 | Below this the edge is reported `AlreadyAligned`, never moved |
+| `ambiguityInches` | 0.01 | Opposing faces this close ⇒ `Ambiguous`, skipped rather than guessed |
+| `minSegmentInches` | 0.0625 | Post-closure segment floor; below it the host is skipped |
 | `maxElements` | 50 | Batch cap |
 
 ### Architecture — the generalization contract

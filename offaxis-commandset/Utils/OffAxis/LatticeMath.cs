@@ -45,6 +45,12 @@ namespace RevitMCPCommandSet.Utils.OffAxis
         public const double SnapToleranceInches = 0.0012;
 
         /// <summary>
+        /// A residual within this distance of quantum/2 is equidistant from two lattice lines, so
+        /// "nearest" has no defensible answer. Same value as <see cref="SnapToleranceInches"/>.
+        /// </summary>
+        public const double HalfQuantumToleranceInches = SnapToleranceInches;
+
+        /// <summary>
         /// Relative epsilon for "this datum is exactly on the lattice". Generous enough to
         /// absorb the modulo trap (a ratio that lands 1e-16 below an integer) and far below any
         /// real modelling tolerance.
@@ -89,7 +95,11 @@ namespace RevitMCPCommandSet.Utils.OffAxis
             RequireQuantum(quantumFt);
 
             double d = phaseAFt - phaseBFt;
-            d -= quantumFt * Math.Round(d / quantumFt);
+            // AwayFromZero, matching SnapAlong. With the default (banker's) rounding the two
+            // disagreed at exact half-quantum residuals: the reported residual pointed one way
+            // and the applied move went the other, so "DeltaInBefore" could describe a movement
+            // in the opposite direction to the one committed.
+            d -= quantumFt * Math.Round(d / quantumFt, MidpointRounding.AwayFromZero);
             return d;
         }
 
@@ -138,6 +148,18 @@ namespace RevitMCPCommandSet.Utils.OffAxis
         public static bool IsOnLattice(double sFt, double phaseFt, double quantumFt, double toleranceInches)
         {
             return Math.Abs(ResidualInches(sFt, phaseFt, quantumFt)) <= toleranceInches;
+        }
+
+        /// <summary>
+        /// True when the coordinate sits at the midpoint between two lattice lines, i.e. exactly
+        /// quantum/2 from both. "Nearest" cannot choose between them, and the choice changes the
+        /// pairwise spacing to every neighbouring element, so callers should report the tie
+        /// instead of silently rounding.
+        /// </summary>
+        public static bool IsHalfQuantumTie(double residualInches, double quantumInches, double toleranceInches = HalfQuantumToleranceInches)
+        {
+            RequireQuantum(quantumInches);
+            return Math.Abs(Math.Abs(residualInches) - quantumInches * 0.5) <= toleranceInches;
         }
 
         /// <summary>

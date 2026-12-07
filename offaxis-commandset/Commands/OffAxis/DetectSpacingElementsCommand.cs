@@ -2,12 +2,14 @@ using System;
 using Autodesk.Revit.UI;
 using Newtonsoft.Json.Linq;
 using RevitMCPCommandSet.Services.OffAxis;
+using RevitMCPCommandSet.Utils.OffAxis;
 using RevitMCPSDK.API.Base;
 
 namespace RevitMCPCommandSet.Commands.OffAxis
 {
     /// <summary>
-    /// Spacing detector command for Revit (1/4" lattice regularizer).
+    /// Spacing detector command for Revit (Pass B lattice regularizer). The lattice step is
+    /// <c>quantumInches</c> (default 1/4").
     /// </summary>
     public class DetectSpacingElementsCommand : ExternalEventCommandBase
     {
@@ -31,6 +33,18 @@ namespace RevitMCPCommandSet.Commands.OffAxis
                 else
                 {
                     _handler.Limit = 50;
+                }
+
+                if (parameters?["quantumInches"] != null)
+                {
+                    double quantum;
+                    if (!double.TryParse(parameters["quantumInches"].ToString(), out quantum) || quantum <= 0.0)
+                        throw new Exception("quantumInches must be a positive number");
+                    _handler.QuantumInches = quantum;
+                }
+                else
+                {
+                    _handler.QuantumInches = LatticeMath.DefaultQuantumInches;
                 }
 
                 if (RaiseAndWaitForCompletion(30000))

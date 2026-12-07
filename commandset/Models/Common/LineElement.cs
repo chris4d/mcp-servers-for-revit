@@ -31,12 +31,6 @@ public class LineElement
     public JZLine LocationLine { get; set; }
 
     /// <summary>
-    ///     Thickness
-    /// </summary>
-    [JsonProperty("thickness")]
-    public double Thickness { get; set; }
-
-    /// <summary>
     ///     Height
     /// </summary>
     [JsonProperty("height")]

@@ -61,6 +61,20 @@ public class DimensionCreationInfo
     public JZPoint LinePoint { get; set; }
 
     /// <summary>
+    ///     Offset (mm) applied along +Y from the start/end midpoint when <see cref="LinePoint"/>
+    ///     is not supplied. Default 304.8 mm (1 ft).
+    /// </summary>
+    [JsonProperty("lineOffsetMm")]
+    public double LineOffsetMm { get; set; } = 304.8;
+
+    /// <summary>
+    ///     Auto reference detection: max distance (mm) from a start/end point to a candidate
+    ///     element when dimensioning between two points. Default 1524 mm (5 ft).
+    /// </summary>
+    [JsonProperty("referenceSearchRadiusMm")]
+    public double ReferenceSearchRadiusMm { get; set; } = 1524.0;
+
+    /// <summary>
     ///     Elements to dimension
     /// </summary>
     [JsonProperty("elementIds")]

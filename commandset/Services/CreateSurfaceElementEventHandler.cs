@@ -23,7 +23,6 @@ namespace RevitMCPCommandSet.Services
         /// Execution result (output data)
         /// </summary>
         public AIResult<List<int>> Result { get; private set; }
-        public string _floorName = "Generic - ";
         public bool _structural = true;
         private List<string> _warnings = new List<string>();
 
@@ -309,68 +308,6 @@ namespace RevitMCPCommandSet.Services
         public string GetName()
         {
             return "Create Surface-Based Elements";
-        }
-
-        /// <summary>
-        /// Gets or creates a floor type with the specified thickness
-        /// </summary>
-        /// <param name="thickness">Target thickness (ft)</param>
-        /// <returns>A floor type meeting the thickness requirement</returns>
-        private FloorType CreateOrGetFloorType(Document doc, double thickness = 200 / 304.8)
-        {
-
-            // Look for a floor type matching the thickness
-            FloorType existingType = new FilteredElementCollector(doc)
-                                     .OfClass(typeof(FloorType))                    // Only FloorType classes
-                                     .OfCategory(BuiltInCategory.OST_Floors)        // Only floor category
-                                     .Cast<FloorType>()                            // Cast to FloorType
-                                     .FirstOrDefault(w => w.Name == $"{_floorName}{thickness * 304.8}mm");
-            if (existingType != null)
-                return existingType;
-            // If no matching floor type is found, create a new one
-            FloorType baseFloorType = existingType = new FilteredElementCollector(doc)
-                                     .OfClass(typeof(FloorType))                    // Only FloorType classes
-                                     .OfCategory(BuiltInCategory.OST_Floors)        // Only floor category
-                                     .Cast<FloorType>()                            // Cast to FloorType
-                                     .FirstOrDefault(w => w.Name.Contains("常规"));
-            if (existingType != null)
-            {
-                baseFloorType = existingType = new FilteredElementCollector(doc)
-                                     .OfClass(typeof(FloorType))                    // Only FloorType classes
-                                     .OfCategory(BuiltInCategory.OST_Floors)        // Only floor category
-                                     .Cast<FloorType>()                            // Cast to FloorType
-                                     .FirstOrDefault();
-            }
-
-            // Duplicate the floor type
-            FloorType newFloorType = null;
-            newFloorType = baseFloorType.Duplicate($"{_floorName}{thickness * 304.8}mm") as FloorType;
-
-            // Set the thickness of the new floor type
-            // Get the layer structure
-            CompoundStructure cs = newFloorType.GetCompoundStructure();
-            if (cs != null)
-            {
-                // Get all layers
-                IList<CompoundStructureLayer> layers = cs.GetLayers();
-                if (layers.Count > 0)
-                {
-                    // Calculate the current total thickness
-                    double currentTotalThickness = cs.GetWidth();
-
-                    // Adjust each layer thickness proportionally
-                    for (int i = 0; i < layers.Count; i++)
-                    {
-                        CompoundStructureLayer layer = layers[i];
-                        double newLayerThickness = thickness;
-                        cs.SetLayerWidth(i, newLayerThickness);
-                    }
-
-                    // Apply the modified layer structure
-                    newFloorType.SetCompoundStructure(cs);
-                }
-            }
-            return newFloorType;
         }
 
     }

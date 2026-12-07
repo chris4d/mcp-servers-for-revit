@@ -7,6 +7,119 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **`plugin/Configuration/commandRegistry.json`.** An orphaned, hand-maintained snapshot of a
+  generated artifact, and fork-only — upstream has no JSON registry at all, building one at runtime
+  by scanning each set's `command.json`. Added in `d6674f4` ("Snapshot: commandRegistry.json seed
+  template") twelve days *after* `c5cb58f` gave the installer a manifest-driven generator, it never
+  had a consumer: no build step copies it, no script reads it, and no commit on any branch ever
+  referenced it as a path. It had already drifted — missing `align_sketch_to_walls` entirely,
+  missing the sketch set, all 40 entries `enabled: true` against the shipped opt-in design, and a
+  hand-paraphrased poche description with `pochAc` where `poche` was meant. The three registries that
+  actually ship are all generated from the manifests (installer `registry-entries.json` fragments,
+  release `commandRegistry.seed.json`, and `PathManager.CreateDefaultCommandRegistryFile` at
+  runtime), so nothing needs replacing.
+
+### Added
+
+- **`rounding` and half-quantum tie handling on `fix_spacing_elements`.** A residual of exactly
+  half a quantum is equidistant from two lattice lines, and which way it resolves changes the
+  spacing to every neighbour. `rounding: "nearest"` (default) now reports the element as
+  `AMBIGUOUS` and leaves it alone; `"lower"` / `"upper"` resolve it deterministically and keep the
+  whole run moving one way. This is the 3/8" finish-offset case on a 1/4" lattice — 3/8" is
+  1.5 × 1/4" (a tie) but 3 × 1/8" (clean) — so a coarse quantum can no longer silently collapse
+  deliberate build-ups.
+- **`detect_spacing_elements` now audits every wall and beam, not just the movable subset.** It
+  reports `OnLattice` / `OffLatticeMovable` / `OffLatticeImmovable` with `ExcludedByReason`
+  (pinned, dimension-constrained, hosted, joined, in-group, non-basic wall, too short, no matching
+  grid family, exceeds-max-move) and `OverMaxMove`, so a zero count can no longer be mistaken for
+  a clean model. Immovable offenders are listed in `ImmovableFindings` with their offset and
+  reason.
+- **Datum reporting on the Pass B tools.** `detect_spacing_elements` returns
+  `DatumReport.PerDirection`: each grid direction family's `PhaseIn`, `MaxPhaseSpreadIn` and member
+  grids — the same shape Pass C already emits — so a grid-anchored lattice can be told apart from
+  an absolute one. `fix_spacing_elements` adds the anchoring `DatumGrid` to every log entry.
+- **`fix_spacing_elements` skip vocabulary.** `missing`, `pinned`, `dimension-constrained`,
+  `in-group`, `not-basic-wall`, `non-linear`, plus the existing move outcomes, summarised in
+  `SkippedByReason` so counts reconcile.
+- **Host-detection radii are request parameters on `create_point_based_element`.** Auto host
+  detection was hard-wired to 5 mm beyond half a wall's width (`GetNearestWallByLocationLine`), a
+  5 ft element fallback, and a 1 m face radius — so a door placed from DWG-derived coordinates a
+  few inches off the centreline simply failed with *"No valid host found"*. Each element now
+  accepts `hostCenterlineToleranceMm` (5), `hostSearchRadiusMm` (1524) and
+  `hostFaceSearchRadiusMm` (1000). `hostWallId` remains the exact escape hatch; these widen the
+  automatic one. Defaults reproduce the old behaviour exactly.
+- **`create_dimensions` exposes its two layout constants.** The dimension line's fallback offset
+  was a hard-coded `+1.0 ft` along Y and auto reference detection searched within 5 ft; both are
+  now per-dimension parameters, `lineOffsetMm` (304.8) and `referenceSearchRadiusMm` (1524). 1 ft
+  reads very differently at 1/4" scale than at 1"=1'-0", and the 5 ft reference window silently
+  produced dimensions with no references when the picked points sat further out.
+- **Wall-extraction tolerances are now request parameters.** The DWG wall tools hard-coded the
+  heuristics that decide what becomes a wall. `create_walls_from_dwg_poche` now takes
+  `maxOpeningGapFt` (default 8.0 — the longest collinear gap bridged as a door opening; **0
+  disables bridging**), `pairAngleTolDeg` (2.0), `minOverlapFrac` (0.7) and `mergeGapFt` (3.0);
+  `create_walls_from_dwg_layer` takes `pairAngleTolDeg` (1.0), `minOverlapFrac` (0.7),
+  `jambStubMaxFt` (2.0) and `mergeGapFt` (0.5). Both results echo the effective options. Defaults
+  are unchanged, so existing calls behave exactly as before.
+- **`align_sketch_to_walls` exposes its decision thresholds.** `alreadyAlignedInches` (0.01),
+  `ambiguityInches` (0.01) and `minSegmentInches` (0.0625) were consts; they are now parameters.
+  `AlreadyAligned` vs `Matched` is user-visible status, so the 0.01" line it turns on should be
+  tunable without a rebuild.
+- **`fix_spacing_elements` gained `previewOnly` on the MCP surface.** The command parsed it but the
+  tool schema never forwarded it, so preview mode was unreachable from an MCP client.
+
+### Fixed
+
+- **`detect_spacing_elements` could never report anything.** Its lattice phase was computed from
+  the element's *own* offset from the grid (`PhaseOf(p − gridP)`) and the element was then measured
+  against that lattice, so the residual was identically zero by construction. Every call returned
+  `TotalOffLatticeFound: 0` regardless of the model — on Emerald Bay, 253 walls were off a 1/4"
+  lattice while the tool reported a clean result. The phase now comes from the grid coordinate
+  (`PhaseOf(gridP)`), so grid lines are lattice points and the reported offset is real. Found by
+  re-deriving the formula after a field report blamed the zero on the movable subset; regression
+  test `GridAnchoredResidual_IsMeasuredFromTheDatum_NotFromTheElementItself` pins the distinction.
+- **`PhaseDistance` and `SnapAlong` disagreed at half-quantum ties.** The former used the default
+  banker's rounding, the latter `AwayFromZero`, so at even half-multiples the reported residual
+  carried the same sign as the movement instead of the opposite one — a fixer could report "0.125
+  above the lattice" and then move the element further up. Both now use `AwayFromZero`, so
+  `DeltaInches == −ResidualInches` everywhere. Test: `HalfQuantumTie_ResidualAndDeltaAgreeInDirection`.
+- **`create_walls_from_dwg_poche` carried a dead tunables block that contradicted the live
+  values.** Twenty `private const` fields sat in the handler, but only `MaxWallThicknessFt` was
+  ever read — the real knobs live in `PochePipelineOptions`. Worse, the dead `MergeGapFt = 0.5`
+  disagreed with the live `3.0`, so anyone tuning from that block would have changed nothing. The
+  block is gone; the exposed knobs now flow into `PochePipelineOptions`.
+- **`fix_spacing_elements` kept `previewOnly` across calls.** The command instance is created once
+  and reused, and `PreviewOnly` was only assigned when the parameter was present — so a
+  `previewOnly: true` call left every later call in preview mode until Revit restarted. It is now
+  reset on every request, like `maxMoveInches` already was.
+
+### Changed
+
+- **`create_line_based_element` no longer advertises `thickness`.** The tool required it and the
+  handler never read it — the wall's thickness came from `typeId`, so `thickness: 200` with a 6"
+  type produced a 6" wall with no warning. The field is gone from the schema and from
+  `LineElement`, and the tool description now says thickness comes from the type. Zod strips
+  unknown keys, so existing callers that still send `thickness` keep working; they just stop being
+  told it matters. `create_surface_based_element` is unaffected — it genuinely uses `thickness` for
+  the top-level computation.
+- **Removed three orphaned helpers and their fields.** `CreateOrGetWallType` /
+  `CreateOrGetDuctType` (`CreateLineElementEventHandler`) and `CreateOrGetFloorType`
+  (`CreateSurfaceElementEventHandler`) plus `_wallName` / `_ductName` / `_floorName` came in with
+  the initial import, were never called, and implemented a thickness-driven type-synthesis policy
+  the live code deliberately replaced with "use the requested type, else the first available one".
+  They carried Chinese-market sample-code fingerprints (`Name.Contains("常规")`, metric type
+  naming) and could only have been revived by undoing the current design.
+- **`quantumInches` on the Pass B spacing tools.** `fix_spacing_elements` and its companion
+  `detect_spacing_elements` hard-coded a 1/4" lattice (`0.25 / 12.0` in both handlers). The step
+  is now a request parameter, defaulting to `0.25`, so a project drawn on 1/8", 1/2" or 1" can be
+  regularized without a rebuild. Both tools echo the `QuantumInches` they used in their result, and
+  both must be given the same value — the detector's reported offsets describe whatever lattice it
+  was told to measure against. The handlers now call `LatticeMath` (`PhaseOf`, `SnapAlong`,
+  `ResidualInches`, `SnapToleranceInches`) instead of their own `floor(p / G)` copies, which also
+  removes the modulo trap documented for Pass C: a coordinate landing a hair below an integer
+  multiple used to report a phase of ≈G instead of ≈0, turning every residual into ±G.
+
 ## [1.4.0] - 2026-12-04
 
 ### Added

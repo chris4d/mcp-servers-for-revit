@@ -39,14 +39,27 @@ namespace RevitMCPCommandSet.Services.Dwg
         public long LevelId { get; set; } = -1;
         public int MaxWalls { get; set; } = 200;
 
-        // Tunables (kept internal; revisit per-DWG if needed).
+        /// <summary>Rail-pairing parallelism gate, in degrees.</summary>
+        public double PairAngleTolDeg { get; set; } = 1.0;
+
+        /// <summary>Minimum along-overlap fraction of the shorter rail for a pair to count.</summary>
+        public double MinOverlapFrac { get; set; } = 0.7;
+
+        /// <summary>
+        /// Partner rails shorter than this are treated as door-jamb linework rather than a wall
+        /// face, in feet.
+        /// </summary>
+        public double JambStubMaxFt { get; set; } = 2.0;
+
+        /// <summary>Collinear fragment gap merged silently, in feet.</summary>
+        public double MergeGapFt { get; set; } = 0.5;
+
+        // The remaining tunables (thickness floor, angle clustering, rail offset, planarity,
+        // debris floor, dedup rounding) are deliberately not exposed: they are structural
+        // tolerances tuned as a set, not project decisions.
         private const double MinWallThicknessFt = 2.0 / 12.0; // 2"
         private const double MaxParallelDevDeg = 2.0;   // angle clustering
-        private const double PairAngleTolDeg = 1.0;     // rail pairing
-        private const double MinOverlapFrac = 0.7;
-        private const double JambStubMaxFt = 2.0;       // partner rails shorter than this are jamb linework
         private const double RailTolFt = 0.05;          // collinear offset tolerance
-        private const double MergeGapFt = 0.5;          // collinear fragment gap tolerance
         private const double PlanarZTolFrac = 0.05;     // dz/len limit for plan-view lines
         private const double MinSegFt = 0.05;           // drop sub-inch debris
         private const double DedupTolFt = 0.01;         // 2mm dedup rounding
@@ -248,9 +261,9 @@ namespace RevitMCPCommandSet.Services.Dwg
                     {
                         if (curRail.Count == 0) { railV = f[0]; curRail.Add(f); }
                         else if (Math.Abs(f[0] - railV) <= RailTolFt) { curRail.Add(f); }
-                        else { FlushRail(curRail, railV, rails); railV = f[0]; curRail.Add(f); }
+                        else { FlushRail(curRail, railV, rails, MergeGapFt); railV = f[0]; curRail.Add(f); }
                     }
-                    FlushRail(curRail, railV, rails);
+                    FlushRail(curRail, railV, rails, MergeGapFt);
 
                     foreach (var r in rails)
                     {
@@ -458,6 +471,10 @@ namespace RevitMCPCommandSet.Services.Dwg
                     ["buildFailed"] = buildFailed,
                     ["maxWallThicknessFt"] = MaxWallThicknessFt,
                     ["minWallLengthFt"] = MinWallLengthFt,
+                    ["pairAngleTolDeg"] = PairAngleTolDeg,
+                    ["minOverlapFrac"] = MinOverlapFrac,
+                    ["jambStubMaxFt"] = JambStubMaxFt,
+                    ["mergeGapFt"] = MergeGapFt,
                     ["typeSummary"] = typeSummary,
                     ["createdIds"] = createdIds,
                     ["suppressedMessages"] = preprocessor.Log
@@ -481,7 +498,7 @@ namespace RevitMCPCommandSet.Services.Dwg
             return a;
         }
 
-        private static void FlushRail(List<double[]> curRail, double railV, List<double[]> rails)
+        private static void FlushRail(List<double[]> curRail, double railV, List<double[]> rails, double mergeGapFt)
         {
             if (curRail.Count == 0) return;
             curRail.Sort((a, b) => a[1].CompareTo(b[1]));
@@ -489,7 +506,7 @@ namespace RevitMCPCommandSet.Services.Dwg
             for (int k = 1; k < curRail.Count; k++)
             {
                 double f0 = curRail[k][1], f1 = curRail[k][2];
-                if (f0 <= u1 + MergeGapFt)
+                if (f0 <= u1 + mergeGapFt)
                 {
                     if (f1 > u1) u1 = f1;
                 }

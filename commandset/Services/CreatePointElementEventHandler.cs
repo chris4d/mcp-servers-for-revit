@@ -144,7 +144,10 @@ namespace RevitMCPCommandSet.Services
                             null,           // handDirection
                             null,           // view
                             explicitHost,   // explicit host wall
-                            true);          // snap to host center
+                            true,           // snap to host center
+                            data.HostSearchRadiusMm / 304.8,
+                            data.HostCenterlineToleranceMm / 304.8,
+                            data.HostFaceSearchRadiusMm / 304.8);
 
                         if (instance != null)
                         {

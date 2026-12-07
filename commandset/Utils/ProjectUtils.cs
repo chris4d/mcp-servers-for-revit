@@ -37,7 +37,10 @@ namespace RevitMCPCommandSet.Utils
             XYZ handDirection = null,
             View view = null,
             Element explicitHost = null,
-            bool snapToHostCenter = true)
+            bool snapToHostCenter = true,
+            double hostSearchRadiusFt = 5.0,
+            double hostCenterlineToleranceFt = 5.0 / 304.8,
+            double hostFaceSearchRadiusFt = 1000.0 / 304.8)
         {
             // Basic parameter validation
             if (doc == null)
@@ -101,7 +104,7 @@ namespace RevitMCPCommandSet.Utils
                     if (host == null)
                     {
                         // Try geometric wall-centerline proximity first
-                        var wallResult = doc.GetNearestWallByLocationLine(locationPoint, baseLevel);
+                        var wallResult = doc.GetNearestWallByLocationLine(locationPoint, baseLevel, hostCenterlineToleranceFt);
                         if (wallResult.HasValue)
                         {
                             host = wallResult.Value.wall;
@@ -111,7 +114,7 @@ namespace RevitMCPCommandSet.Utils
                         else
                         {
                         // Fall back to the original ray-casting method
-                            host = doc.GetNearestHostElement(locationPoint, familySymbol);
+                            host = doc.GetNearestHostElement(locationPoint, familySymbol, hostSearchRadiusFt);
                         }
                     }
 
@@ -218,7 +221,7 @@ namespace RevitMCPCommandSet.Utils
                     if (locationPoint == null)
                         throw new ArgumentNullException($"Required parameter {typeof(XYZ)} {nameof(locationPoint)} is missing!");
                     // Get the nearest host face
-                    Reference hostFace = doc.GetNearestFaceReference(locationPoint, 1000 / 304.8);
+                    Reference hostFace = doc.GetNearestFaceReference(locationPoint, hostFaceSearchRadiusFt);
                     if (hostFace == null)
                         throw new ArgumentNullException("No valid host found!");
                     if (faceDirection == null || faceDirection == XYZ.Zero)

@@ -54,6 +54,32 @@ export function registerCreateWallsFromDwgLayerTool(server: McpServer) {
             .default(200)
             .optional()
             .describe("Maximum walls to create (default 200, hard cap 5000)."),
+          pairAngleTolDeg: z
+            .number()
+            .positive()
+            .max(45)
+            .default(1.0)
+            .optional()
+            .describe("Rail-pairing parallelism gate in degrees (default 1.0). Raise it for surveyor DWGs with drafting slop; lower it if angled walls are being paired across a corner."),
+          minOverlapFrac: z
+            .number()
+            .positive()
+            .max(1)
+            .default(0.7)
+            .optional()
+            .describe("Minimum along-overlap fraction of the shorter rail for a pair to count as one wall (default 0.7)."),
+          jambStubMaxFt: z
+            .number()
+            .min(0)
+            .default(2.0)
+            .optional()
+            .describe("Partner rails shorter than this, in feet, are treated as door-jamb linework rather than a wall face (default 2.0). Raise it if short wall stubs are being discarded."),
+          mergeGapFt: z
+            .number()
+            .min(0)
+            .default(0.5)
+            .optional()
+            .describe("Collinear fragment gap merged silently, in feet (default 0.5). Raise it if one wall is coming in as several pieces."),
         })
         .describe("Configuration parameters: DWG layers to pair as wall faces, geometry limits, and element caps."),
     },
@@ -67,6 +93,10 @@ export function registerCreateWallsFromDwgLayerTool(server: McpServer) {
         minWallLengthFt: d.minWallLengthFt ?? 3.5,
         excludeDoorArcs: d.excludeDoorArcs ?? true,
         maxWalls: d.maxWalls ?? 200,
+        pairAngleTolDeg: d.pairAngleTolDeg ?? 1.0,
+        minOverlapFrac: d.minOverlapFrac ?? 0.7,
+        jambStubMaxFt: d.jambStubMaxFt ?? 2.0,
+        mergeGapFt: d.mergeGapFt ?? 0.5,
       };
       if (d.wallTypeName) params["wallTypeName"] = d.wallTypeName;
       if (d.levelId) params["levelId"] = d.levelId;

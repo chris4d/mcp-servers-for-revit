@@ -20,7 +20,7 @@
     },
     {
       "commandName": "detect_spacing_elements",
-      "description": "Detect walls and beams off the 1/4 inch perpendicular regularized grid lattice",
+      "description": "Detect walls and beams off the perpendicular regularized grid lattice (quantum configurable, default 1/4 inch)",
       "assemblyPath": "OffAxisCommandSet.dll"
     },
     {
@@ -55,7 +55,7 @@
     },
     {
       "commandName": "fix_spacing_elements",
-      "description": "Regularize perpendicular spacing of walls and beams onto a 1/4 inch lattice",
+      "description": "Regularize perpendicular spacing of walls and beams onto a lattice (quantum configurable, default 1/4 inch)",
       "assemblyPath": "OffAxisCommandSet.dll"
     },
     {

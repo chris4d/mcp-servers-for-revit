@@ -50,6 +50,30 @@ export function registerCreatePointBasedElementTool(server: McpServer) {
                 "Whether to flip the facing direction of the door/window. " +
                 "When true, the element faces the opposite side of the wall."
               ),
+            hostCenterlineToleranceMm: z
+              .number()
+              .min(0)
+              .optional()
+              .default(5)
+              .describe(
+                "Auto host detection: max distance (mm) from the placement point to a wall location line, beyond half the wall width (default 5). Raise it when placing from DWG-derived coordinates that sit a few inches off the centreline."
+              ),
+            hostSearchRadiusMm: z
+              .number()
+              .min(0)
+              .optional()
+              .default(1524)
+              .describe(
+                "Auto host detection fallback: max distance (mm) to a candidate host element when the location-line test finds nothing (default 1524 = 5 ft)."
+              ),
+            hostFaceSearchRadiusMm: z
+              .number()
+              .min(0)
+              .optional()
+              .default(1000)
+              .describe(
+                "Face-based families only: max distance (mm) from the placement point to a host face (default 1000)."
+              ),
           })
         )
         .describe("Array of point-based elements to create"),

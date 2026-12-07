@@ -43,6 +43,50 @@ namespace RevitMCPCommandSet.Commands.Dwg
                 if (parameters?["maxWalls"] != null && int.TryParse(parameters["maxWalls"].ToString(), out int mw))
                     _handler.MaxWalls = Math.Max(1, Math.Min(5000, mw));
 
+                if (parameters?["maxOpeningGapFt"] != null)
+                {
+                    if (!double.TryParse(parameters["maxOpeningGapFt"].ToString(), out double gap) || gap < 0.0)
+                        throw new Exception("maxOpeningGapFt must be zero or greater (0 disables opening bridging)");
+                    _handler.MaxOpeningGapFt = gap;
+                }
+                else
+                {
+                    _handler.MaxOpeningGapFt = 8.0;
+                }
+
+                if (parameters?["pairAngleTolDeg"] != null)
+                {
+                    if (!double.TryParse(parameters["pairAngleTolDeg"].ToString(), out double ang) || ang <= 0.0 || ang > 45.0)
+                        throw new Exception("pairAngleTolDeg must be greater than 0 and at most 45");
+                    _handler.PairAngleTolDeg = ang;
+                }
+                else
+                {
+                    _handler.PairAngleTolDeg = 2.0;
+                }
+
+                if (parameters?["minOverlapFrac"] != null)
+                {
+                    if (!double.TryParse(parameters["minOverlapFrac"].ToString(), out double frac) || frac <= 0.0 || frac > 1.0)
+                        throw new Exception("minOverlapFrac must be greater than 0 and at most 1");
+                    _handler.MinOverlapFrac = frac;
+                }
+                else
+                {
+                    _handler.MinOverlapFrac = 0.7;
+                }
+
+                if (parameters?["mergeGapFt"] != null)
+                {
+                    if (!double.TryParse(parameters["mergeGapFt"].ToString(), out double mg) || mg < 0.0)
+                        throw new Exception("mergeGapFt must be zero or greater");
+                    _handler.MergeGapFt = mg;
+                }
+                else
+                {
+                    _handler.MergeGapFt = 3.0;
+                }
+
                 _handler.WallTypeName = parameters?["wallTypeName"]?.ToString();
                 _handler.ExcludeDoorArcs = true;
                 if (parameters?["excludeDoorArcs"] != null && bool.TryParse(parameters["excludeDoorArcs"].ToString(), out bool da))

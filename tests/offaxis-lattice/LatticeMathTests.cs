@@ -56,6 +56,27 @@ namespace RevitMCPCommandSet.Lattice.Tests
             await Assert.That(() => LatticeMath.PhaseOf(1.0, -1.0)).Throws<ArgumentOutOfRangeException>();
         }
 
+        [Test]
+        public async Task SpacingPass_NonDefaultQuantum_AnchorsLatticeToTheGridDatum()
+        {
+            // The Pass B tools take their step from the request (`quantumInches`, default 1/4").
+            // This replays their sequence - phase from the nearest grid line, then the element's
+            // residual from that grid-anchored lattice - at a 1/2" step, and checks that the
+            // lattice repeats every 0.5 in rather than every 0.25 in.
+            double quantum = LatticeMath.InchesToFeet(0.5);
+            double phase = LatticeMath.PhaseOf(In(1524.3601), quantum);
+
+            // 0.06 in past the datum, then one whole 1/2" step later: same residual.
+            await Assert.That(LatticeMath.ResidualInches(In(1524.3601 + 0.06), phase, quantum))
+                .IsEqualTo(0.06).Within(1e-6);
+            await Assert.That(LatticeMath.ResidualInches(In(1524.3601 + 0.56), phase, quantum))
+                .IsEqualTo(0.06).Within(1e-6);
+
+            // 0.44 in past the datum is 0.06 in short of the next lattice line.
+            await Assert.That(LatticeMath.ResidualInches(In(1524.3601 + 0.44), phase, quantum))
+                .IsEqualTo(-0.06).Within(1e-6);
+        }
+
         // ---------------------------------------------------------------- snapping
 
         [Test]
@@ -121,6 +142,54 @@ namespace RevitMCPCommandSet.Lattice.Tests
 
             await Assert.That(LatticeMath.IsOnLattice(phase + In(0.0005), phase, In(Q), tolerance)).IsTrue();
             await Assert.That(LatticeMath.IsOnLattice(phase + In(0.05), phase, In(Q), tolerance)).IsFalse();
+        }
+
+        // ---------------------------------------------------------------- ties
+
+        [Test]
+        public async Task HalfQuantumTie_ResidualAndDeltaAgreeInDirection()
+        {
+            // Exactly half a quantum above the lattice: "nearest" is a tie, but whichever way it
+            // resolves, the reported residual must carry the opposite sign to the movement.
+            // With banker's rounding the two disagreed at even half-multiples, so a fixer could
+            // report "0.125 above" and then move the wall further up.
+            foreach (double multiple in new[] { 0.5, 1.5, 2.5, 3.5, -0.5, -1.5, -2.5 })
+            {
+                double s = In(Q * multiple);
+                double residual = LatticeMath.ResidualInches(s, 0.0, In(Q));
+                double delta = LatticeMath.DeltaInches(s, 0.0, In(Q), LatticeRounding.Nearest);
+
+                await Assert.That(Math.Abs(residual)).IsEqualTo(Q / 2).Within(1e-9);
+                await Assert.That(delta).IsEqualTo(-residual).Within(1e-9);
+            }
+        }
+
+        [Test]
+        public async Task IsHalfQuantumTie_DetectsTheMidpointBand()
+        {
+            await Assert.That(LatticeMath.IsHalfQuantumTie(0.125, Q)).IsTrue();
+            await Assert.That(LatticeMath.IsHalfQuantumTie(-0.125, Q)).IsTrue();
+            await Assert.That(LatticeMath.IsHalfQuantumTie(0.124, Q)).IsTrue();  // inside tolerance
+            await Assert.That(LatticeMath.IsHalfQuantumTie(0.10, Q)).IsFalse();
+            await Assert.That(LatticeMath.IsHalfQuantumTie(0.0, Q)).IsFalse();
+        }
+
+        [Test]
+        public async Task GridAnchoredResidual_IsMeasuredFromTheDatum_NotFromTheElementItself()
+        {
+            // Pass B measures a wall against a lattice anchored at the grid line. Anchoring the
+            // phase at the element's own offset (PhaseOf(offset)) is self-referential: the
+            // residual is identically zero, which is how detect_spacing_elements could report
+            // "0 off-lattice" while auditing hundreds of walls.
+            double q = In(Q);
+            double gridP = In(1524.3601);
+            double phase = LatticeMath.PhaseOf(gridP, q);
+            double wallP = gridP + In(0.035);
+
+            await Assert.That(LatticeMath.ResidualInches(wallP, phase, q)).IsEqualTo(0.035).Within(1e-6);
+
+            double selfReferential = LatticeMath.ResidualInches(In(0.035), LatticeMath.PhaseOf(In(0.035), q), q);
+            await Assert.That(selfReferential).IsEqualTo(0.0).Within(1e-9);
         }
 
         // ---------------------------------------------------------------- clean length

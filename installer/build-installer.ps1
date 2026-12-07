@@ -40,19 +40,22 @@ function Invoke-Build {
 # server from the bundled, compiled build instead of `npx`.
 # ---------------------------------------------------------------
 $ServerSrc = Join-Path $RepoRoot "server"
-if (-not (Test-Path (Join-Path $ServerSrc "build\index.js"))) {
-    Push-Location $ServerSrc
-    try {
-        Write-Host "`n=== Building MCP Server ===" -ForegroundColor Cyan
-        if (-not (Test-Path (Join-Path $ServerSrc "node_modules"))) {
-            Write-Host "  node_modules missing - running npm ci" -ForegroundColor Yellow
-            & cmd /c "npm ci --no-progress"
-            if ($LASTEXITCODE -ne 0) { throw "npm ci failed - run it manually in server/ first" }
-        }
-        & cmd /c "npm run build" 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "npm run build failed" }
-    } finally { Pop-Location }
-}
+# Always rebuild. This used to run only when build\index.js was missing, which silently
+# bundled whatever stale compile happened to be on disk - a release could ship a server whose
+# tool schemas did not match the source tree.
+Push-Location $ServerSrc
+try {
+    Write-Host "`n=== Building MCP Server ===" -ForegroundColor Cyan
+    if (-not (Test-Path (Join-Path $ServerSrc "node_modules"))) {
+        Write-Host "  node_modules missing - running npm ci" -ForegroundColor Yellow
+        & cmd /c "npm ci --no-progress"
+        if ($LASTEXITCODE -ne 0) { throw "npm ci failed - run it manually in server/ first" }
+    }
+    # Redirect inside cmd: npm writes its notices to stderr, and under
+    # $ErrorActionPreference = "Stop" PowerShell promotes that to a terminating error.
+    & cmd /c "npm run build > nul 2>&1"
+    if ($LASTEXITCODE -ne 0) { throw "npm run build failed" }
+} finally { Pop-Location }
 $ServerBuildDir = Join-Path $ServerSrc "build"
 $ServerModulesDir = Join-Path $ServerSrc "node_modules"
 if (-not (Test-Path $ServerBuildDir)) { throw "server/build missing - build the MCP server first (npm run build)" }

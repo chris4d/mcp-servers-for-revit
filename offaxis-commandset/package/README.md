@@ -47,14 +47,14 @@ If you prefer to install manually using Revit's interface:
 |---|---|---|
 | `detect_off_axis_hybrid` | Detector | Warning-driven fast detection of off-axis elements and sketches |
 | `detect_off_axis_lines` | Detector | Geometric scan for lines with angular deviation between min/max angles |
-| `detect_spacing_elements` | Detector | Detects elements off the 1/4" perpendicular grid lattice |
+| `detect_spacing_elements` | Detector | Detects elements off the perpendicular grid lattice (quantum configurable, default 1/4") |
 | `fix_off_axis_walls_and_beams` | Fixer | Snaps endpoints of slightly off-axis walls and structural framing |
 | `fix_off_axis_grids` | Fixer | Rotates slightly off-axis 3D grid lines about their midpoint |
 | `fix_off_axis_reference_planes` | Fixer | Snaps normal of slightly off-axis vertical reference planes |
 | `fix_off_axis_sketches` | Fixer | Ray-ray closed sketch profile solver (Floors, Ceilings, Roofs) |
 | `fix_off_axis_inplace` | Fixer | In-Place Extrusion sketch profile solver (midpoint rotation + corner closure) |
 | `fix_off_axis_model_lines` | Fixer | Chained ray-ray solver for top-level non-sketch model curves |
-| `fix_spacing_elements` | Fixer | Live-recomputing iterative 1/4" lattice regularizer |
+| `fix_spacing_elements` | Fixer | Live-recomputing iterative lattice regularizer (quantum configurable, default 1/4") |
 | `detect_length_elements` | Detector | Audits wall lengths against the 1/4" along-axis lattice (grid datum), reporting whether the result would be a clean length |
 | `fix_length_elements` | Fixer | Quantizes wall length onto the 1/4" along-axis lattice by moving only the non-connected endpoint |
 

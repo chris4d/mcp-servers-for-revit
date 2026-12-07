@@ -32,7 +32,22 @@ export function registerCreateDimensionsTool(server: McpServer) {
               })
               .optional()
               .describe(
-                "Location of the dimension line itself (mm). If not provided, defaults to midpoint offset by 1 foot"
+                "Location of the dimension line itself (mm). Overrides lineOffsetMm when supplied."
+              ),
+            lineOffsetMm: z
+              .number()
+              .optional()
+              .default(304.8)
+              .describe(
+                "Offset (mm) along +Y from the start/end midpoint when linePoint is omitted (default 304.8 = 1 ft). Raise it for legibility at large view scales."
+              ),
+            referenceSearchRadiusMm: z
+              .number()
+              .positive()
+              .optional()
+              .default(1524)
+              .describe(
+                "Auto reference detection: max distance (mm) from a start/end point to a candidate element when elementIds is empty (default 1524 = 5 ft). Raise it when dimensioning to geometry that sits further from the picked points."
               ),
             elementIds: z
               .array(z.number())

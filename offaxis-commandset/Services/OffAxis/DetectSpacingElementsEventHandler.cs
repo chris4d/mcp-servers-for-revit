@@ -15,12 +15,32 @@ namespace RevitMCPCommandSet.Services.OffAxis
 
         public int Limit { get; set; } = 50;
 
+        /// <summary>
+        /// Lattice step in inches. Must match the fixer's quantum, or the detector reports offsets
+        /// against a different lattice than the fixer snaps to.
+        /// </summary>
+        public double QuantumInches { get; set; } = LatticeMath.DefaultQuantumInches;
+
         public object Result { get; private set; }
 
         public bool WaitForCompletion(int timeoutMilliseconds = 30000)
         {
             _resetEvent.Reset();
             return _resetEvent.WaitOne(timeoutMilliseconds);
+        }
+
+        /// <summary>One audited wall or beam, including the reason it cannot be moved (if any).</summary>
+        private class AuditRow
+        {
+            public int Id;
+            public string Category;
+            public string TypeName;
+            public double P;
+            public double Len;
+            public double Ang;
+            public bool InGroup;
+            /// <summary>Null when movable; otherwise the skip reason.</summary>
+            public string Exclude;
         }
 
         private struct GeoData
@@ -56,6 +76,13 @@ namespace RevitMCPCommandSet.Services.OffAxis
             return d;
         }
 
+        private static void Bump(Dictionary<string, int> counts, string key)
+        {
+            int current;
+            counts.TryGetValue(key, out current);
+            counts[key] = current + 1;
+        }
+
         public void Execute(UIApplication app)
         {
             try
@@ -67,37 +94,63 @@ namespace RevitMCPCommandSet.Services.OffAxis
                     return;
                 }
 
-                double gridFt = 0.25 / 12.0;
+                double gridFt = LatticeMath.InchesToFeet(QuantumInches);
                 double dirTolDeg = 0.1;
                 double maxMoveIn = 1.0;
                 double flagMovementIn = 0.5;
+                double snapTolIn = LatticeMath.SnapToleranceInches;
 
-                // Collect Grids
-                var gridRecs = new List<(int id, double p, double ang)>();
+                // ---- grids, grouped by direction family ------------------------------
+                var gridRecs = new List<(int id, string name, double p, double ang)>();
                 foreach (var g in new FilteredElementCollector(document).OfClass(typeof(Grid)).WhereElementIsNotElementType().Cast<Grid>())
                 {
                     if (g.Curve is Line ln)
                     {
                         var geo = ComputeGeo(ln);
-                        gridRecs.Add((g.Id.GetIntValue(), geo.P, geo.Ang));
+                        gridRecs.Add((g.Id.GetIntValue(), g.Name, geo.P, geo.Ang));
                     }
                 }
 
-                var gBins = new List<(double ang, List<(int id, double p)> gs)>();
+                var gBins = new List<(double ang, List<(int id, string name, double p)> gs)>();
                 foreach (var r in gridRecs)
                 {
                     int binIdx = gBins.FindIndex(b => DirDiff(b.ang, r.ang) <= dirTolDeg);
                     if (binIdx < 0)
                     {
-                        gBins.Add((r.ang, new List<(int id, double p)> { (r.id, r.p) }));
+                        gBins.Add((r.ang, new List<(int id, string name, double p)> { (r.id, r.name, r.p) }));
                     }
                     else
                     {
-                        gBins[binIdx].gs.Add((r.id, r.p));
+                        gBins[binIdx].gs.Add((r.id, r.name, r.p));
                     }
                 }
 
-                // Dimension constrained element IDs
+                // Datum report: the phase the fixer will use for each direction family, and how
+                // far the family's grids disagree about it. Without this the caller cannot tell a
+                // grid-anchored lattice from an absolute one - they differ by the phase, and a
+                // result can look correct while measuring against the wrong lattice.
+                var datumPerDirection = new List<object>();
+                foreach (var bin in gBins)
+                {
+                    double phase0 = LatticeMath.PhaseOf(bin.gs[0].p, gridFt);
+                    double spreadIn = 0;
+                    foreach (var gm in bin.gs)
+                    {
+                        double d = Math.Abs(LatticeMath.PhaseDistance(
+                            LatticeMath.PhaseOf(gm.p, gridFt), phase0, gridFt)) * 12.0;
+                        if (d > spreadIn) spreadIn = d;
+                    }
+
+                    datumPerDirection.Add(new
+                    {
+                        AngleDeg = Math.Round(bin.ang, 4),
+                        PhaseIn = Math.Round(LatticeMath.FeetToInches(phase0), 4),
+                        MaxPhaseSpreadIn = Math.Round(spreadIn, 4),
+                        Grids = bin.gs.Select(gm => new { Id = gm.id, Name = gm.name }).ToList()
+                    });
+                }
+
+                // ---- exclusion sets ---------------------------------------------------
                 var dimConstrained = new HashSet<int>();
                 foreach (var dim in new FilteredElementCollector(document).OfClass(typeof(Dimension)).WhereElementIsNotElementType().Cast<Dimension>())
                 {
@@ -116,84 +169,222 @@ namespace RevitMCPCommandSet.Services.OffAxis
                     catch { }
                 }
 
-                // Hosted doors/windows
                 var hostedIds = new HashSet<int>(new FilteredElementCollector(document)
                     .OfClass(typeof(FamilyInstance)).WhereElementIsNotElementType().Cast<FamilyInstance>()
                     .Where(fi => fi.Host != null && (fi.Category?.Id.GetIntValue() == (int)BuiltInCategory.OST_Doors || fi.Category?.Id.GetIntValue() == (int)BuiltInCategory.OST_Windows))
                     .Select(fi => fi.Host.Id.GetIntValue()));
 
-                var movable = new List<(int id, string cn, double p, double len, double ang, string typeName)>();
+                // ---- audit: every wall and beam, movable or not -----------------------
+                var audited = new List<AuditRow>();
 
-                // Walls
                 foreach (var w in new FilteredElementCollector(document).OfClass(typeof(Wall)).WhereElementIsNotElementType().Cast<Wall>())
                 {
-                    if (!(w.Location is LocationCurve lc) || !(lc.Curve is Line ln) || w.Pinned) continue;
-                    if (hostedIds.Contains(w.Id.GetIntValue()) || dimConstrained.Contains(w.Id.GetIntValue())) continue;
-                    if (ln.Length < 0.5) continue;
-
-                    // Exclude API joined
-                    try
+                    var row = new AuditRow
                     {
-                        var joined = JoinGeometryUtils.GetJoinedElements(document, w);
-                        if (joined != null && joined.Count > 0) continue;
+                        Id = w.Id.GetIntValue(),
+                        Category = "Wall",
+                        TypeName = w.WallType?.Name ?? "?"
+                    };
+
+                    if (!(w.Location is LocationCurve lc) || !(lc.Curve is Line ln))
+                    {
+                        row.Exclude = "non-linear";
+                        audited.Add(row);
+                        continue;
                     }
-                    catch { }
+
+                    if (w.WallType != null && w.WallType.Kind != WallKind.Basic)
+                    {
+                        row.Exclude = "not-basic-wall";
+                        audited.Add(row);
+                        continue;
+                    }
 
                     var geo = ComputeGeo(ln);
-                    movable.Add((w.Id.GetIntValue(), "Wall", geo.P, geo.Len, geo.Ang, w.WallType?.Name ?? "?"));
+                    row.P = geo.P;
+                    row.Len = geo.Len;
+                    row.Ang = geo.Ang;
+                    row.InGroup = w.GroupId != ElementId.InvalidElementId;
+
+                    if (w.Pinned) row.Exclude = "pinned";
+                    else if (dimConstrained.Contains(row.Id)) row.Exclude = "dimension-constrained";
+                    else if (hostedIds.Contains(row.Id)) row.Exclude = "hosted";
+                    else if (ln.Length < 0.5) row.Exclude = "too-short";
+                    else
+                    {
+                        try
+                        {
+                            var joined = JoinGeometryUtils.GetJoinedElements(document, w);
+                            if (joined != null && joined.Count > 0) row.Exclude = "joined";
+                        }
+                        catch { }
+                    }
+
+                    audited.Add(row);
                 }
 
-                // Beams
                 foreach (var fi in new FilteredElementCollector(document).OfClass(typeof(FamilyInstance)).WhereElementIsNotElementType().Cast<FamilyInstance>())
                 {
                     if (fi.Category?.Id.GetIntValue() != (int)BuiltInCategory.OST_StructuralFraming) continue;
-                    if (!(fi.Location is LocationCurve lc) || !(lc.Curve is Line ln) || fi.Pinned) continue;
-                    if (dimConstrained.Contains(fi.Id.GetIntValue()) || ln.Length < 0.5) continue;
+
+                    var row = new AuditRow
+                    {
+                        Id = fi.Id.GetIntValue(),
+                        Category = "Beam",
+                        TypeName = fi.Symbol?.Name ?? "?"
+                    };
+
+                    if (!(fi.Location is LocationCurve lc) || !(lc.Curve is Line ln))
+                    {
+                        row.Exclude = "non-linear";
+                        audited.Add(row);
+                        continue;
+                    }
 
                     var geo = ComputeGeo(ln);
-                    movable.Add((fi.Id.GetIntValue(), "Beam", geo.P, geo.Len, geo.Ang, fi.Symbol?.Name ?? "?"));
+                    row.P = geo.P;
+                    row.Len = geo.Len;
+                    row.Ang = geo.Ang;
+                    row.InGroup = fi.GroupId != ElementId.InvalidElementId;
+
+                    if (fi.Pinned) row.Exclude = "pinned";
+                    else if (dimConstrained.Contains(row.Id)) row.Exclude = "dimension-constrained";
+                    else if (ln.Length < 0.5) row.Exclude = "too-short";
+
+                    audited.Add(row);
                 }
 
+                // ---- measure ----------------------------------------------------------
+                // The lattice is anchored at the grid line, so the phase comes from the grid's
+                // own coordinate. Anchoring it at the element's offset from the grid (the old
+                // form) is self-referential and always yields zero.
+                var excludedByReason = new Dictionary<string, int>();
                 var targets = new List<object>();
-                foreach (var m in movable)
+                var immovable = new List<object>();
+
+                int measured = 0, onLattice = 0, offMovable = 0, offImmovable = 0, ambiguous = 0;
+                int movableAudited = 0, overMaxMove = 0;
+
+                foreach (var row in audited)
                 {
-                    // Find matching grid direction bin
-                    var bin = gBins.FirstOrDefault(b => DirDiff(b.ang, m.ang) <= dirTolDeg);
-                    if (bin.gs == null || bin.gs.Count == 0) continue;
-
-                    // Nearest grid line
-                    double nearestGp = bin.gs.OrderBy(g => Math.Abs(g.p - m.p)).First().p;
-                    double signedDist = m.p - nearestGp;
-
-                    double phi = signedDist - gridFt * Math.Floor(signedDist / gridFt);
-                    double sn = phi + gridFt * Math.Round((signedDist - phi) / gridFt);
-                    double deltaFt = signedDist - sn;
-                    double deltaIn = deltaFt * 12.0;
-
-                    if (Math.Abs(deltaIn) > 0.0012 && Math.Abs(deltaIn) <= maxMoveIn)
+                    if (row.Exclude == "non-linear" || row.Exclude == "not-basic-wall")
                     {
-                        targets.Add(new
-                        {
-                            ElementId = m.id,
-                            Category = m.cn,
-                            TypeName = m.typeName,
-                            LengthFt = Math.Round(m.len, 4),
-                            AngleDeg = Math.Round(m.ang, 4),
-                            OffsetIn = Math.Round(deltaIn, 4),
-                            LargeFix = Math.Abs(deltaIn) > flagMovementIn
-                        });
+                        Bump(excludedByReason, row.Exclude);
+                        continue;
                     }
+
+                    var bin = gBins.FirstOrDefault(b => DirDiff(b.ang, row.Ang) <= dirTolDeg);
+                    if (bin.gs == null || bin.gs.Count == 0)
+                    {
+                        Bump(excludedByReason, "no-grid-family");
+                        continue;
+                    }
+
+                    measured++;
+
+                    var nearest = bin.gs.OrderBy(g => Math.Abs(g.p - row.P)).First();
+                    double phase = LatticeMath.PhaseOf(nearest.p, gridFt);
+                    double deltaIn = LatticeMath.ResidualInches(row.P, phase, gridFt);
+                    bool tie = LatticeMath.IsHalfQuantumTie(deltaIn, QuantumInches);
+
+                    if (row.Exclude != null)
+                    {
+                        // Immovable. Counted whether or not it is on the lattice, so the reason
+                        // breakdown reconciles against TotalScanned.
+                        Bump(excludedByReason, row.Exclude);
+                        if (Math.Abs(deltaIn) <= snapTolIn) continue;
+
+                        offImmovable++;
+                        if (tie) ambiguous++;
+                        if (immovable.Count < Limit)
+                        {
+                            immovable.Add(new
+                            {
+                                ElementId = row.Id,
+                                Category = row.Category,
+                                TypeName = row.TypeName,
+                                Reason = row.Exclude,
+                                OffsetIn = Math.Round(deltaIn, 4),
+                                Ambiguous = tie,
+                                DatumGrid = nearest.name
+                            });
+                        }
+                        continue;
+                    }
+
+                    movableAudited++;
+
+                    if (Math.Abs(deltaIn) <= snapTolIn)
+                    {
+                        onLattice++;
+                        continue;
+                    }
+
+                    if (tie) ambiguous++;
+                    offMovable++;
+
+                    if (Math.Abs(deltaIn) > maxMoveIn)
+                    {
+                        overMaxMove++;
+                        Bump(excludedByReason, "exceeds-max-move");
+                        if (immovable.Count < Limit)
+                        {
+                            immovable.Add(new
+                            {
+                                ElementId = row.Id,
+                                Category = row.Category,
+                                TypeName = row.TypeName,
+                                Reason = "exceeds-max-move",
+                                OffsetIn = Math.Round(deltaIn, 4),
+                                Ambiguous = tie,
+                                DatumGrid = nearest.name
+                            });
+                        }
+                        continue;
+                    }
+
+                    targets.Add(new
+                    {
+                        ElementId = row.Id,
+                        Category = row.Category,
+                        TypeName = row.TypeName,
+                        LengthFt = Math.Round(row.Len, 4),
+                        AngleDeg = Math.Round(row.Ang, 4),
+                        OffsetIn = Math.Round(deltaIn, 4),
+                        Ambiguous = tie,
+                        InGroup = row.InGroup,
+                        DatumGrid = nearest.name,
+                        LargeFix = Math.Abs(deltaIn) > flagMovementIn
+                    });
                 }
 
                 var limitedTargets = targets.Take(Limit).ToList();
 
                 Result = new
                 {
+                    QuantumInches = QuantumInches,
                     GridDirectionBins = gBins.Count,
-                    TotalMovableAudited = movable.Count,
-                    TotalOffLatticeFound = targets.Count,
+                    DatumReport = new
+                    {
+                        Mode = "grid",
+                        Note = "Lattice is anchored at the nearest grid line in each direction family; PhaseIn is that family's offset from an absolute multiple of the quantum.",
+                        PerDirection = datumPerDirection
+                    },
+                    TotalScanned = audited.Count,
+                    Measured = measured,
+                    MovableAudited = movableAudited,
+                    OnLattice = onLattice,
+                    OffLatticeMovable = offMovable,
+                    OffLatticeImmovable = offImmovable,
+                    OverMaxMove = overMaxMove,
+                    Ambiguous = ambiguous,
+                    ExcludedByReason = excludedByReason,
+                    // Kept for callers of the previous shape.
+                    TotalMovableAudited = movableAudited,
+                    TotalOffLatticeFound = offMovable,
                     ReturnedCount = limitedTargets.Count,
-                    Targets = limitedTargets
+                    Targets = limitedTargets,
+                    ImmovableFindings = immovable
                 };
             }
             catch (Exception ex)

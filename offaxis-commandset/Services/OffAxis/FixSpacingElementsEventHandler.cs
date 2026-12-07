@@ -17,6 +17,20 @@ namespace RevitMCPCommandSet.Services.OffAxis
         public double MaxMoveInches { get; set; } = 1.0;
         public bool PreviewOnly { get; set; } = false;
 
+        /// <summary>
+        /// Lattice step in inches. Defaults to 1/4", the spacing the grids are drawn on, but it is
+        /// a request parameter so a project can regularize onto 1/8", 1/2", 1", or any other step
+        /// without a rebuild.
+        /// </summary>
+        public double QuantumInches { get; set; } = LatticeMath.DefaultQuantumInches;
+
+        /// <summary>
+        /// Rounding direction. <see cref="LatticeRounding.Nearest"/> reports half-quantum ties as
+        /// ambiguous instead of choosing; <see cref="LatticeRounding.Lower"/>/<see cref="LatticeRounding.Upper"/>
+        /// resolve them deterministically and keep every wall moving the same way.
+        /// </summary>
+        public LatticeRounding Rounding { get; set; } = LatticeRounding.Nearest;
+
         public object Result { get; private set; }
 
         public bool WaitForCompletion(int timeoutMilliseconds = 60000)
@@ -31,6 +45,13 @@ namespace RevitMCPCommandSet.Services.OffAxis
             public double Ang;
             public double Ux;
             public double Uy;
+        }
+
+        /// <summary>The grid that anchors the lattice for one element, or null when none matches.</summary>
+        private struct Datum
+        {
+            public double PhaseFt;
+            public string GridName;
         }
 
         private static Geo2D ComputeG2(XYZ a, XYZ b)
@@ -60,21 +81,21 @@ namespace RevitMCPCommandSet.Services.OffAxis
                     return;
                 }
 
-                double gridFt = 0.25 / 12.0;
+                double gridFt = LatticeMath.InchesToFeet(QuantumInches);
                 double dirTolDeg = 0.1;
-                double snapEpsIn = 0.0012;
+                double snapEpsIn = LatticeMath.SnapToleranceInches;
 
-                var gridRecs = new List<(double p, double ang)>();
+                var gridRecs = new List<(int id, string name, double p, double ang)>();
                 foreach (var gr in new FilteredElementCollector(document).OfClass(typeof(Grid)).WhereElementIsNotElementType().Cast<Grid>())
                 {
                     if (gr.Curve is Line lx)
                     {
                         var qx = ComputeG2(lx.GetEndPoint(0), lx.GetEndPoint(1));
-                        gridRecs.Add((qx.P, qx.Ang));
+                        gridRecs.Add((gr.Id.GetIntValue(), gr.Name, qx.P, qx.Ang));
                     }
                 }
 
-                double GetPhi(double pp, double aa)
+                Datum GetDatum(double pp, double aa)
                 {
                     var cand = gridRecs.Where(gm =>
                     {
@@ -82,16 +103,14 @@ namespace RevitMCPCommandSet.Services.OffAxis
                         if (dd > 90.0) dd = 180.0 - dd;
                         return dd <= dirTolDeg;
                     }).ToList();
-                    if (cand.Count == 0) return 0;
-                    var near = cand.OrderBy(mm => Math.Abs(mm.p - pp)).First();
-                    return near.p - gridFt * Math.Floor(near.p / gridFt);
-                }
+                    if (cand.Count == 0) return new Datum { PhaseFt = 0.0, GridName = null };
 
-                double GetDeltaIn(double pp, double aa)
-                {
-                    double ph = GetPhi(pp, aa);
-                    double sn = ph + gridFt * Math.Round((pp - ph) / gridFt);
-                    return (pp - sn) * 12.0;
+                    var near = cand.OrderBy(mm => Math.Abs(mm.p - pp)).First();
+                    return new Datum
+                    {
+                        PhaseFt = LatticeMath.PhaseOf(near.p, gridFt),
+                        GridName = near.name
+                    };
                 }
 
                 var dims = new FilteredElementCollector(document).OfClass(typeof(Dimension)).Cast<Dimension>().ToList();
@@ -114,23 +133,42 @@ namespace RevitMCPCommandSet.Services.OffAxis
                 }
 
                 var log = new List<object>();
+                var skippedByReason = new Dictionary<string, int>();
                 var preprocessor = new SilentFailuresPreprocessor();
-                int fixedCnt = 0, okCnt = 0, skipCnt = 0, failCnt = 0;
+                int fixedCnt = 0, okCnt = 0, skipCnt = 0, failCnt = 0, ambiguousCnt = 0;
+
+                void Skip(int id, string reason, string category = null, string datum = null)
+                {
+                    skipCnt++;
+                    int current;
+                    skippedByReason.TryGetValue(reason, out current);
+                    skippedByReason[reason] = current + 1;
+                    log.Add(new { Id = id, Category = category, DatumGrid = datum, Status = reason });
+                }
 
                 foreach (int id in TargetIds)
                 {
                     var el = document.GetElement(new ElementId(id));
-                    if (el == null) { log.Add(new { Id = id, Status = "missing" }); skipCnt++; continue; }
-                    if (el.Pinned) { log.Add(new { Id = id, Status = "pinned" }); skipCnt++; continue; }
-                    if (constrainedIds.Contains(id)) { log.Add(new { Id = id, Status = "dim-constrained" }); skipCnt++; continue; }
+                    if (el == null) { Skip(id, "missing"); continue; }
+                    if (el.Pinned) { Skip(id, "pinned", el.Category?.Name); continue; }
+                    if (constrainedIds.Contains(id)) { Skip(id, "dimension-constrained", el.Category?.Name); continue; }
+                    if (el.GroupId != ElementId.InvalidElementId) { Skip(id, "in-group", el.Category?.Name); continue; }
+
+                    if (el is Wall wall && wall.WallType != null && wall.WallType.Kind != WallKind.Basic)
+                    {
+                        Skip(id, "not-basic-wall", el.Category?.Name);
+                        continue;
+                    }
 
                     Line ln = null;
                     if (el.Location is LocationCurve lc && lc.Curve is Line ll) ln = ll;
-                    if (ln == null) { log.Add(new { Id = id, Status = "no-line" }); skipCnt++; continue; }
+                    if (ln == null) { Skip(id, "non-linear", el.Category?.Name); continue; }
 
                     XYZ p0 = ln.GetEndPoint(0), p1 = ln.GetEndPoint(1);
                     var q = ComputeG2(p0, p1);
-                    double dIn0 = GetDeltaIn(q.P, q.Ang);
+                    var datum = GetDatum(q.P, q.Ang);
+                    double dIn0 = LatticeMath.ResidualInches(q.P, datum.PhaseFt, gridFt);
+                    bool tie = LatticeMath.IsHalfQuantumTie(dIn0, QuantumInches);
                     double dIn = dIn0;
                     string status = "";
                     int passes = 0;
@@ -141,9 +179,30 @@ namespace RevitMCPCommandSet.Services.OffAxis
                         {
                             Id = id,
                             Category = el.Category?.Name,
+                            DatumGrid = datum.GridName,
                             DeltaInBefore = Math.Round(dIn0, 4),
+                            Ambiguous = tie,
                             Status = "PREVIEW",
                             Preview = true
+                        });
+                        continue;
+                    }
+
+                    // A half-quantum residual is equidistant from two lattice lines. "Nearest" has
+                    // no defensible answer, and the choice changes the spacing to every neighbour,
+                    // so report it rather than silently rounding. An explicit lower/upper policy
+                    // resolves it deterministically.
+                    if (tie && Rounding == LatticeRounding.Nearest)
+                    {
+                        ambiguousCnt++;
+                        log.Add(new
+                        {
+                            Id = id,
+                            Category = el.Category?.Name,
+                            DatumGrid = datum.GridName,
+                            DeltaInBefore = Math.Round(dIn0, 4),
+                            Status = "AMBIGUOUS",
+                            Note = "Half a quantum from both lattice lines. Pass rounding 'lower'/'upper' to resolve."
                         });
                         continue;
                     }
@@ -159,8 +218,8 @@ namespace RevitMCPCommandSet.Services.OffAxis
                         }
                         if (Math.Abs(dIn) > MaxMoveInches) { failCnt++; status = "EXCEEDS_MAX_MOVE"; break; }
 
-                        double ph = GetPhi(q.P, q.Ang);
-                        double sn = ph + gridFt * Math.Round((q.P - ph) / gridFt);
+                        var ph = GetDatum(q.P, q.Ang);
+                        double sn = LatticeMath.SnapAlong(q.P, ph.PhaseFt, gridFt, Rounding);
                         double moveFt = sn - q.P;
                         XYZ nv = new XYZ(-q.Uy, q.Ux, 0);
                         Line nl = Line.CreateBound(p0 + nv * moveFt, p1 + nv * moveFt);
@@ -190,7 +249,8 @@ namespace RevitMCPCommandSet.Services.OffAxis
                             p0 = ln2.GetEndPoint(0);
                             p1 = ln2.GetEndPoint(1);
                             q = ComputeG2(p0, p1);
-                            dIn = GetDeltaIn(q.P, q.Ang);
+                            datum = GetDatum(q.P, q.Ang);
+                            dIn = LatticeMath.ResidualInches(q.P, datum.PhaseFt, gridFt);
                         }
                         else break;
                     }
@@ -200,6 +260,7 @@ namespace RevitMCPCommandSet.Services.OffAxis
                     {
                         Id = id,
                         Category = el.Category?.Name,
+                        DatumGrid = datum.GridName,
                         DeltaInBefore = Math.Round(dIn0, 4),
                         DeltaInAfter = Math.Round(dIn, 4),
                         Passes = passes,
@@ -214,7 +275,11 @@ namespace RevitMCPCommandSet.Services.OffAxis
                     AlreadyOk = okCnt,
                     Skipped = skipCnt,
                     Failed = failCnt,
+                    Ambiguous = ambiguousCnt,
+                    QuantumInches = QuantumInches,
+                    Rounding = Rounding.ToString().ToLowerInvariant(),
                     PreviewOnly = PreviewOnly,
+                    SkippedByReason = skippedByReason,
                     Log = log,
                     FailuresHandled = preprocessor.Log.Count > 0 ? preprocessor.Log : null
                 };

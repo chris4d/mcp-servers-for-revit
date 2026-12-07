@@ -106,6 +106,42 @@ namespace SketchCommandSet.Commands.Alignment
                     _handler.EndToleranceInches = value;
                 }
 
+                if (parameters?["alreadyAlignedInches"] != null)
+                {
+                    double value;
+                    if (!double.TryParse(parameters["alreadyAlignedInches"].ToString(), out value) || value < 0.0)
+                        throw new Exception("alreadyAlignedInches must be zero or greater");
+                    _handler.AlreadyAlignedInches = value;
+                }
+                else
+                {
+                    _handler.AlreadyAlignedInches = 0.01;
+                }
+
+                if (parameters?["ambiguityInches"] != null)
+                {
+                    double value;
+                    if (!double.TryParse(parameters["ambiguityInches"].ToString(), out value) || value < 0.0)
+                        throw new Exception("ambiguityInches must be zero or greater");
+                    _handler.AmbiguityInches = value;
+                }
+                else
+                {
+                    _handler.AmbiguityInches = 0.01;
+                }
+
+                if (parameters?["minSegmentInches"] != null)
+                {
+                    double value;
+                    if (!double.TryParse(parameters["minSegmentInches"].ToString(), out value) || value <= 0.0)
+                        throw new Exception("minSegmentInches must be a positive number");
+                    _handler.MinSegmentInches = value;
+                }
+                else
+                {
+                    _handler.MinSegmentInches = 0.0625;
+                }
+
                 if (RaiseAndWaitForCompletion(60000))
                 {
                     return _handler.Result;
