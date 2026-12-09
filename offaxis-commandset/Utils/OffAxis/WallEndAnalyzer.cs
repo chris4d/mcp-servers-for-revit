@@ -50,12 +50,15 @@ namespace RevitMCPCommandSet.Utils.OffAxis
             public double HalfWidthFt;
             public double AngleDeg;
             public double LengthFt;
+            public double MinZ;
+            public double MaxZ;
         }
 
         private class ColumnEntry
         {
             public int Id;
             public double MinX, MinY, MaxX, MaxY;
+            public double MinZ, MaxZ;
         }
 
         private readonly double _toleranceFt;
@@ -96,16 +99,49 @@ namespace RevitMCPCommandSet.Utils.OffAxis
                 Math.Atan2(p1.Y - p0.Y, p1.X - p0.X) * OffAxisGeometryUtils.RadToDeg);
 
             string reason;
-            result.P0Connected = IsConnected(selfId, p0, angleDeg, out reason);
+            double selfMinZ, selfMaxZ;
+            GetZRange(wall, p0, p1, out selfMinZ, out selfMaxZ);
+
+            result.P0Connected = IsConnected(selfId, p0, angleDeg, selfMinZ, selfMaxZ, out reason);
             result.P0Reason = reason;
 
-            result.P1Connected = IsConnected(selfId, p1, angleDeg, out reason);
+            result.P1Connected = IsConnected(selfId, p1, angleDeg, selfMinZ, selfMaxZ, out reason);
             result.P1Reason = reason;
 
             return result;
         }
 
-        private bool IsConnected(int selfId, XYZ point, double selfAngleDeg, out string reason)
+        /// <summary>
+        /// Vertical extent of a wall. Without this the analyzer is plan-only, so a wall reads as
+        /// connected to whatever sits directly above or below it - a PAVILION wall 354" above a
+        /// BASEMENT wall is not restrained by it.
+        /// </summary>
+        private static void GetZRange(Wall wall, XYZ p0, XYZ p1, out double minZ, out double maxZ)
+        {
+            minZ = Math.Min(p0.Z, p1.Z);
+            maxZ = Math.Max(p0.Z, p1.Z);
+
+            try
+            {
+                BoundingBoxXYZ box = wall.get_BoundingBox(null);
+                if (box != null && box.Min != null && box.Max != null)
+                {
+                    minZ = Math.Min(box.Min.Z, box.Max.Z);
+                    maxZ = Math.Max(box.Min.Z, box.Max.Z);
+                }
+            }
+            catch
+            {
+                // No bbox in this context; the location line's Z is the best available fallback.
+            }
+        }
+
+        private bool ZOverlaps(double aMin, double aMax, double bMin, double bMax)
+        {
+            return aMin <= bMax + _toleranceFt && bMin <= aMax + _toleranceFt;
+        }
+
+        private bool IsConnected(int selfId, XYZ point, double selfAngleDeg, double selfMinZ, double selfMaxZ, out string reason)
         {
             reason = null;
 
@@ -113,6 +149,7 @@ namespace RevitMCPCommandSet.Utils.OffAxis
             {
                 SegmentEntry other = _segments[index];
                 if (other.Id == selfId) continue;
+                if (!ZOverlaps(selfMinZ, selfMaxZ, other.MinZ, other.MaxZ)) continue;
 
                 if (point.DistanceTo(other.P0) <= _toleranceFt || point.DistanceTo(other.P1) <= _toleranceFt)
                 {
@@ -125,6 +162,7 @@ namespace RevitMCPCommandSet.Utils.OffAxis
             {
                 SegmentEntry other = _segments[index];
                 if (other.Id == selfId) continue;
+                if (!ZOverlaps(selfMinZ, selfMaxZ, other.MinZ, other.MaxZ)) continue;
 
                 // Only a wall crossing this one can be a T-join; a parallel neighbour is touching,
                 // not joined, and its face does not stop the end from sliding along it.
@@ -144,6 +182,7 @@ namespace RevitMCPCommandSet.Utils.OffAxis
 
             foreach (ColumnEntry column in _columns)
             {
+                if (!ZOverlaps(selfMinZ, selfMaxZ, column.MinZ, column.MaxZ)) continue;
                 if (point.X < column.MinX - _toleranceFt || point.X > column.MaxX + _toleranceFt) continue;
                 if (point.Y < column.MinY - _toleranceFt || point.Y > column.MaxY + _toleranceFt) continue;
 
@@ -227,6 +266,9 @@ namespace RevitMCPCommandSet.Utils.OffAxis
                     // for the T-join proximity test.
                 }
 
+                double minZ, maxZ;
+                GetZRange(wall, p0, p1, out minZ, out maxZ);
+
                 var entry = new SegmentEntry
                 {
                     Id = wall.Id.GetIntValue(),
@@ -234,6 +276,8 @@ namespace RevitMCPCommandSet.Utils.OffAxis
                     P1 = p1,
                     HalfWidthFt = halfWidth,
                     LengthFt = length,
+                    MinZ = minZ,
+                    MaxZ = maxZ,
                     AngleDeg = LatticeMath.NormalizeAngle180(Math.Atan2(dy, dx) * OffAxisGeometryUtils.RadToDeg)
                 };
 
@@ -304,7 +348,9 @@ namespace RevitMCPCommandSet.Utils.OffAxis
                     MinX = Math.Min(box.Min.X, box.Max.X),
                     MaxX = Math.Max(box.Min.X, box.Max.X),
                     MinY = Math.Min(box.Min.Y, box.Max.Y),
-                    MaxY = Math.Max(box.Min.Y, box.Max.Y)
+                    MaxY = Math.Max(box.Min.Y, box.Max.Y),
+                    MinZ = Math.Min(box.Min.Z, box.Max.Z),
+                    MaxZ = Math.Max(box.Min.Z, box.Max.Z)
                 });
             }
         }

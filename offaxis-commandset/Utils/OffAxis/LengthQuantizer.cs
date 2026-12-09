@@ -297,7 +297,19 @@ namespace RevitMCPCommandSet.Utils.OffAxis
             WallEndAnalysis ends = _endAnalyzer.Analyze(wall);
             int freeIndex;
             if (!SelectFreeEnd(plan, ends, out freeIndex))
+            {
+                // SelectFreeEnd has recorded the geometric reason. A structural blocker is more
+                // specific and more actionable, so report that instead - otherwise a wall that is
+                // both dimensioned and connected only ever surfaces as connected. "not-a-line" is
+                // a different class of failure and must not be masked.
+                if (plan.Reason != "not-a-line")
+                {
+                    LengthPlan blocked = StructurallyBlocked(plan, wall);
+                    if (blocked != null) return blocked;
+                }
+
                 return plan;
+            }
 
             plan.FreeEndIndex = freeIndex;
             plan.OldFreePoint = freeIndex == 0 ? p0 : p1;
@@ -338,14 +350,8 @@ namespace RevitMCPCommandSet.Utils.OffAxis
             if (Math.Abs(plan.DeltaIn) <= LatticeMath.SnapToleranceInches)
                 return Status(plan, "ALREADY-ON-LATTICE", "already-on-lattice");
 
-            if (wall.Pinned)
-                return Skip(plan, "pinned");
-
-            if (!_options.IncludeGrouped && IsInModelGroup(wall))
-                return Skip(plan, "in-group");
-
-            if (!_options.IgnoreDimensionConstraints && _dimensionConstrained.Contains(plan.Id))
-                return Skip(plan, "dimension-constrained");
+            LengthPlan structural = StructurallyBlocked(plan, wall);
+            if (structural != null) return structural;
 
             if (HasInsertNearMovingEnd(plan))
                 return Skip(plan, "inserts-near-moving-end");
@@ -435,6 +441,26 @@ namespace RevitMCPCommandSet.Utils.OffAxis
         {
             plan.P0ResidualIn = LatticeMath.ResidualInches(sP0, phase, _options.QuantumFt);
             plan.P1ResidualIn = LatticeMath.ResidualInches(sP1, phase, _options.QuantumFt);
+        }
+
+        /// <summary>
+        /// Structural blockers that do not depend on which end may move. Checked on both the
+        /// free-end and the no-free-end paths so a wall blocked for two reasons reports the
+        /// actionable one (a pin, a group, a dimension) rather than only the geometric one.
+        /// Returns null when nothing structural blocks the wall.
+        /// </summary>
+        private LengthPlan StructurallyBlocked(LengthPlan plan, Wall wall)
+        {
+            if (wall.Pinned)
+                return Skip(plan, "pinned");
+
+            if (!_options.IncludeGrouped && IsInModelGroup(wall))
+                return Skip(plan, "in-group");
+
+            if (!_options.IgnoreDimensionConstraints && _dimensionConstrained.Contains(plan.Id))
+                return Skip(plan, "dimension-constrained");
+
+            return null;
         }
 
         private static LengthPlan Skip(LengthPlan plan, string reason)

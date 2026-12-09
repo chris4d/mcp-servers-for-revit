@@ -90,24 +90,6 @@ Remaining before release:
   tolerance, point inside its thickness band) so the fixer stops offering a move
   that opens the joint.
 
-- **Free-end detection ignores Z.** `WallEndAnalyzer` compares plan positions only,
-  so a wall reads `both-ends-connected` when another wall sits directly below or
-  above it. On 1130 Willoughby, `20047517` (PAVILION) was classed connected by
-  BASEMENT walls 354" below it; it is free on its own level and had to be moved by
-  hand. Require overlapping Z ranges.
-
-- **Dimension gate runs after the free-end selection.** `SelectFreeEnd` returns
-  `both-ends-connected` before the `dimension-constrained` check is reached, so a
-  wall that is both connected and dimensioned never reports the dimension.
-  `20047517` carries three 0" linear dimensions and reported the connection
-  status. Run the pinned/group/dimension checks before the free-end selection.
-
-- **0" dimensions pin an end silently.** A 0" linear dimension to a sketch model
-  line holds a wall end: setting `20047517`'s low end to 1800.75" committed at
-  **1800.5"**, because the end is dimensioned flush to a model line there. It
-  landed on the lattice anyway, so it was accepted. Either skip such walls with a
-  distinct reason (`dimension-locked-end`) or report the constraint in the audit.
-
 - **Beams.** `OST_StructuralFraming` shares the `LocationCurve`+`Line` shape; the
   blocker is that beam ends usually land on columns or other beams, so
   `WallEndAnalyzer` would need a framing/analytical-model connection test before
@@ -245,3 +227,14 @@ Deferred in the v1.2 cycle. Design captured so it can be picked up cold.
   **X = 127.03"** and grid A at **Y = 204.0591"**, not the X = 1524.3601" recorded
   in `revit-mcp-tool-findings.md` (20 Nov). Re-measure before comparing against
   those older residuals.
+- **Pass C free-end and dimension gaps** (9 Dec 2026). `WallEndAnalyzer` now
+  carries a Z interval per wall and column and requires overlap before an endpoint,
+  T-join or column counts as connected, so a wall is no longer "connected" to one
+  on another level. The three structural checks (pinned, in-group,
+  dimension-constrained) moved into `StructurallyBlocked`, evaluated on the
+  no-free-end path as well as after `ALREADY-ON-LATTICE`, so a wall that is both
+  connected and dimensioned reports `dimension-constrained` rather than
+  `both-ends-connected`; a 0" dimension to a sketch model line is caught by the
+  same path. Verified on a 1,682-wall model: 1,882 coincident ends still read
+  connected (0 mismatches), 5 plan-only ends now read free, and a 2-dimension wall
+  connected at both ends reports `dimension-constrained`.
