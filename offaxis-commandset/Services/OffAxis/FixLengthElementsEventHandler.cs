@@ -42,6 +42,7 @@ namespace RevitMCPCommandSet.Services.OffAxis
         public bool PreviewOnly { get; set; }
         public bool IgnoreDimensionConstraints { get; set; }
         public bool IncludeGrouped { get; set; }
+        public bool IncludeCurtainWalls { get; set; }
         public double InsertClearanceFt { get; set; } = 1.0;
         public double ConnectionToleranceFt { get; set; } = 0.02;
         public int MaxElementsPerRun { get; set; } = 200;
@@ -82,7 +83,8 @@ namespace RevitMCPCommandSet.Services.OffAxis
                     ConnectionToleranceFt = ConnectionToleranceFt,
                     InsertClearanceFt = InsertClearanceFt,
                     IgnoreDimensionConstraints = IgnoreDimensionConstraints,
-                    IncludeGrouped = IncludeGrouped
+                    IncludeGrouped = IncludeGrouped,
+                    IncludeCurtainWalls = IncludeCurtainWalls
                 };
 
                 var quantizer = new LengthQuantizer(document, options);

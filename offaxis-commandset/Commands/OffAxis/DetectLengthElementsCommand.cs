@@ -62,6 +62,13 @@ namespace RevitMCPCommandSet.Commands.OffAxis
                     _handler.Limit = value;
                 }
 
+                if (parameters?["includeCurtainWalls"] != null)
+                {
+                    bool value;
+                    if (bool.TryParse(parameters["includeCurtainWalls"].ToString(), out value))
+                        _handler.IncludeCurtainWalls = value;
+                }
+
                 if (RaiseAndWaitForCompletion(30000))
                 {
                     return _handler.Result;

@@ -59,6 +59,11 @@ export function registerFixLengthElementsTool(server: McpServer) {
         .default(false)
         .optional()
         .describe("When true, also process walls inside model groups. Moving one edits the group definition for every instance (default false)."),
+      includeCurtainWalls: z
+        .boolean()
+        .default(false)
+        .optional()
+        .describe("When true, also audit single-panel curtain walls (no internal grid lines) as walls. Gridded curtain walls stay skipped as 'curtain-grid' because moving an end reflows panels and mullions; stacked walls and walls used as curtain panels are never audited (default false)."),
       insertClearanceFt: z
         .number()
         .nonnegative()
@@ -93,6 +98,7 @@ export function registerFixLengthElementsTool(server: McpServer) {
             previewOnly: args.previewOnly ?? false,
             ignoreDimensionConstraints: args.ignoreDimensionConstraints ?? false,
             includeGrouped: args.includeGrouped ?? false,
+            includeCurtainWalls: args.includeCurtainWalls ?? false,
             insertClearanceFt: args.insertClearanceFt ?? 1.0,
             connectionToleranceFt: args.connectionToleranceFt ?? 0.02,
             maxElements: args.maxElements ?? 200,

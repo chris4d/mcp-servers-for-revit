@@ -238,3 +238,13 @@ Deferred in the v1.2 cycle. Design captured so it can be picked up cold.
   same path. Verified on a 1,682-wall model: 1,882 coincident ends still read
   connected (0 mismatches), 5 plan-only ends now read free, and a 2-dimension wall
   connected at both ends reports `dimension-constrained`.
+- **Curtain walls (opt-in), nested-wall gate, ties grow** (10 Dec 2026).
+  `includeCurtainWalls` audits single-panel curtain walls (no internal grid lines);
+  a gridded curtain wall reports `curtain-grid`, because moving an end reflows its
+  panels and mullions. `child-of-parent:<id>` skips a wall used as a curtain panel
+  or a stacked member, so only the top-most wall in a nesting tree is measured.
+  Half-quantum ties now resolve to `grow` rather than depending on drawing
+  direction. On 1130 Willoughby this exposes `20196287` (521.875" → 522.0") and
+  leaves `20116138` (24 panels) alone; `20115774` stays connected because the 18"
+  `20046397` runs from BASEMENT to PAVILION CEILING through its full height. That
+  model has no nested walls, so `child-of-parent` is unexercised there.

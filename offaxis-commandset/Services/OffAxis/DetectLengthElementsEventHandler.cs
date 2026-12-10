@@ -26,6 +26,7 @@ namespace RevitMCPCommandSet.Services.OffAxis
         public string DatumGridName { get; set; }
         public double QuantumInches { get; set; } = LatticeMath.DefaultQuantumInches;
         public double ConnectionToleranceFt { get; set; } = 0.02;
+        public bool IncludeCurtainWalls { get; set; }
         public int Limit { get; set; } = 50;
 
         public object Result { get; private set; }
@@ -52,7 +53,8 @@ namespace RevitMCPCommandSet.Services.OffAxis
                     Datum = Datum,
                     DatumGridName = DatumGridName,
                     QuantumFt = LatticeMath.InchesToFeet(QuantumInches),
-                    ConnectionToleranceFt = ConnectionToleranceFt
+                    ConnectionToleranceFt = ConnectionToleranceFt,
+                    IncludeCurtainWalls = IncludeCurtainWalls
                 };
 
                 var quantizer = new LengthQuantizer(document, options);

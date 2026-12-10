@@ -47,6 +47,7 @@ namespace RevitMCPCommandSet.Utils.OffAxis
         public double InsertClearanceFt { get; set; }
         public bool IgnoreDimensionConstraints { get; set; }
         public bool IncludeGrouped { get; set; }
+        public bool IncludeCurtainWalls { get; set; }
         public double AxisToleranceDeg { get; set; }
         public double MinWallLengthFt { get; set; }
         public double LargeFixFt { get; set; }
@@ -163,6 +164,7 @@ namespace RevitMCPCommandSet.Utils.OffAxis
         private readonly GridDatumResolver _resolver;
         private readonly WallEndAnalyzer _endAnalyzer;
         private readonly HashSet<int> _dimensionConstrained;
+        private readonly Dictionary<int, int> _childToParent;
         private readonly Dictionary<int, List<XYZ>> _insertsByHost;
 
         public LengthQuantizer(Document document, LengthQuantizerOptions options)
@@ -172,6 +174,7 @@ namespace RevitMCPCommandSet.Utils.OffAxis
             _resolver = new GridDatumResolver(document);
             _endAnalyzer = new WallEndAnalyzer(document, _options.ConnectionToleranceFt);
             _dimensionConstrained = CollectDimensionConstrained(document);
+            _childToParent = CollectChildWalls(document);
             _insertsByHost = CollectHostedInserts(document);
         }
 
@@ -218,8 +221,15 @@ namespace RevitMCPCommandSet.Utils.OffAxis
             plan.LengthIn = LatticeMath.FeetToInches(line.Length);
 
             // ---- structural impossibilities ------------------------------------------------
-            if (!IsBasicWall(wall))
-                return Skip(plan, "not-basic-wall");
+            // Only the top-most wall in a nesting tree is audited: a wall used as a curtain
+            // panel, or a stacked-wall member, moves with its parent rather than independently.
+            int parentId;
+            if (_childToParent.TryGetValue(plan.Id, out parentId))
+                return Skip(plan, "child-of-parent:" + parentId);
+
+            string kindFailure;
+            if (!IsQuantizableWall(wall, out kindFailure))
+                return Skip(plan, kindFailure);
 
             XYZ p0 = line.GetEndPoint(0);
             XYZ p1 = line.GetEndPoint(1);
@@ -330,7 +340,11 @@ namespace RevitMCPCommandSet.Utils.OffAxis
 
             // ---- arithmetic ----------------------------------------------------------------
             plan.PhaseFt = phase;
-            LatticeRounding rounding = ResolveRounding(_options.Rounding, sFree - sRetained);
+            LatticeRounding rounding = ResolveRounding(
+                _options.Rounding,
+                sFree - sRetained,
+                LatticeMath.ResidualInches(sFree, phase, _options.QuantumFt),
+                LatticeMath.FeetToInches(_options.QuantumFt));
             double sTarget = LatticeMath.SnapAlong(sFree, phase, _options.QuantumFt, rounding);
             double deltaFt = sTarget - sFree;
 
@@ -408,9 +422,19 @@ namespace RevitMCPCommandSet.Utils.OffAxis
         /// Shrink/grow are relative to the retained end, so they resolve to Lower or Upper
         /// depending on which side the free end sits.
         /// </summary>
-        private static LatticeRounding ResolveRounding(LengthRounding rounding, double signedDistance)
+        private static LatticeRounding ResolveRounding(
+            LengthRounding rounding, double signedDistance, double freeResidualInches, double quantumInches)
         {
-            if (rounding == LengthRounding.Nearest) return LatticeRounding.Nearest;
+            if (rounding == LengthRounding.Nearest)
+            {
+                // A residual of exactly half a quantum is equidistant from two lattice lines.
+                // Default to growing (rounding up) so the choice is deterministic and errs toward
+                // the larger dimension, rather than depending on which way the wall was drawn.
+                if (LatticeMath.IsHalfQuantumTie(freeResidualInches, quantumInches))
+                    rounding = LengthRounding.Grow;
+                else
+                    return LatticeRounding.Nearest;
+            }
 
             bool freeIsAbove = signedDistance >= 0.0;
             if (rounding == LengthRounding.Shrink)
@@ -475,16 +499,146 @@ namespace RevitMCPCommandSet.Utils.OffAxis
             return plan;
         }
 
-        private static bool IsBasicWall(Wall wall)
+        /// <summary>
+        /// Which walls the audit may measure. Basic walls always; curtain walls only when the
+        /// request opts in, and then only single-panel units (no internal curtain grid lines),
+        /// because moving a gridded curtain wall reflows its panels and mullions. Stacked walls
+        /// are never measured - their members are the real geometry.
+        /// </summary>
+        private bool IsQuantizableWall(Wall wall, out string reason)
+        {
+            reason = null;
+
+            WallKind kind;
+            try
+            {
+                if (wall.WallType == null)
+                {
+                    reason = "not-basic-wall";
+                    return false;
+                }
+
+                kind = wall.WallType.Kind;
+            }
+            catch
+            {
+                reason = "not-basic-wall";
+                return false;
+            }
+
+            if (kind == WallKind.Basic) return true;
+
+            if (kind == WallKind.Curtain && _options.IncludeCurtainWalls)
+            {
+                if (IsSinglePanelCurtainWall(wall)) return true;
+                reason = "curtain-grid";
+                return false;
+            }
+
+            reason = "not-basic-wall";
+            return false;
+        }
+
+        private static bool IsSinglePanelCurtainWall(Wall wall)
         {
             try
             {
-                return wall.WallType != null && wall.WallType.Kind == WallKind.Basic;
+                CurtainGrid grid = wall.CurtainGrid;
+                if (grid == null) return false;
+                if (grid.GetUGridLineIds().Count > 0) return false;
+                if (grid.GetVGridLineIds().Count > 0) return false;
+                return grid.GetPanelIds().Count <= 1;
             }
             catch
             {
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Walls that are children of another wall: a wall used as a curtain panel, a stacked-wall
+        /// member, or anything whose HOST_ID points at a wall. Maps child to parent so a skip can
+        /// name the parent. Only the top-most wall in the tree is audited.
+        /// </summary>
+        private static Dictionary<int, int> CollectChildWalls(Document document)
+        {
+            var children = new Dictionary<int, int>();
+            if (document == null) return children;
+
+            List<Wall> walls = new FilteredElementCollector(document)
+                .OfClass(typeof(Wall))
+                .WhereElementIsNotElementType()
+                .Cast<Wall>()
+                .ToList();
+
+            foreach (Wall wall in walls)
+            {
+                int parentId = wall.Id.GetIntValue();
+
+                try
+                {
+                    CurtainGrid grid = wall.CurtainGrid;
+                    if (grid != null)
+                    {
+                        foreach (ElementId panelId in grid.GetPanelIds())
+                        {
+                            var panelWall = document.GetElement(panelId) as Wall;
+                            if (panelWall == null) continue;
+                            int childId = panelWall.Id.GetIntValue();
+                            if (childId != parentId && !children.ContainsKey(childId))
+                                children[childId] = parentId;
+                        }
+                    }
+                }
+                catch
+                {
+                    // Not a curtain wall, or the grid cannot be read.
+                }
+
+                try
+                {
+                    if (wall.WallType != null && wall.WallType.Kind == WallKind.Stacked)
+                    {
+                        var accessor = wall.GetType().GetMethod("GetStackedWallMemberIds");
+                        var ids = accessor != null ? accessor.Invoke(wall, null) as System.Collections.IEnumerable : null;
+                        if (ids != null)
+                        {
+                            foreach (object item in ids)
+                            {
+                                var memberId = item as ElementId;
+                                if (memberId == null) continue;
+                                int childId = memberId.GetIntValue();
+                                if (childId != parentId && !children.ContainsKey(childId))
+                                    children[childId] = parentId;
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    // Stacked member access is version-dependent; the gate simply does nothing.
+                }
+            }
+
+            foreach (Wall wall in walls)
+            {
+                try
+                {
+                    Parameter host = wall.get_Parameter(BuiltInParameter.HOST_ID_PARAM);
+                    if (host == null || host.AsElementId() == ElementId.InvalidElementId) continue;
+                    var parent = document.GetElement(host.AsElementId()) as Wall;
+                    if (parent == null) continue;
+                    int childId = wall.Id.GetIntValue();
+                    int parentId = parent.Id.GetIntValue();
+                    if (childId != parentId && !children.ContainsKey(childId))
+                        children[childId] = parentId;
+                }
+                catch
+                {
+                }
+            }
+
+            return children;
         }
 
         private static double WallThicknessInches(Wall wall)

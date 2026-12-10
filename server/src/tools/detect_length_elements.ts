@@ -34,6 +34,11 @@ export function registerDetectLengthElementsTool(server: McpServer) {
         .default(0.02)
         .optional()
         .describe("How close another wall's endpoint must be, in feet, to count as connected (default 0.02 = about 1/4 inch)."),
+      includeCurtainWalls: z
+        .boolean()
+        .default(false)
+        .optional()
+        .describe("When true, also audit single-panel curtain walls (no internal grid lines) as walls. Gridded curtain walls stay skipped as 'curtain-grid'; stacked walls and walls used as curtain panels are never audited (default false)."),
       limit: z
         .number()
         .int()
@@ -51,6 +56,7 @@ export function registerDetectLengthElementsTool(server: McpServer) {
             datumGridName: args.datumGridName,
             quantumInches: args.quantumInches ?? 0.25,
             connectionToleranceFt: args.connectionToleranceFt ?? 0.02,
+            includeCurtainWalls: args.includeCurtainWalls ?? false,
             limit: args.limit ?? 50,
           });
         });
