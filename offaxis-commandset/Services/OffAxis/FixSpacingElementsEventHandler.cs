@@ -164,7 +164,7 @@ namespace RevitMCPCommandSet.Services.OffAxis
                     // fell through to "non-linear", which reads as if it were a curved wall.
                     bool isWall = el is Wall;
                     bool isBeam = el.Category != null
-                                  && (int)el.Category.Id.Value == (int)BuiltInCategory.OST_StructuralFraming;
+                                  && el.Category.Id.GetIntValue() == (int)BuiltInCategory.OST_StructuralFraming;
                     if (!isWall && !isBeam) { Skip(id, "unsupported-category", el.Category?.Name); continue; }
 
                     if (el.Pinned) { Skip(id, "pinned", el.Category?.Name); continue; }

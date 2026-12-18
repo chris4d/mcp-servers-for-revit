@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and reused, and `PreviewOnly` was only assigned when the parameter was present — so a
   `previewOnly: true` call left every later call in preview mode until Revit restarted. It is now
   reset on every request, like `maxMoveInches` already was.
+- **`fix_spacing_elements` did not compile for Revit 2022.** The new category gate used
+  `ElementId.Value`, which does not exist on R22 — `ElementIdCompatExtensions.GetIntValue` exists
+  precisely to hide that split. The local R24 build passed and CI's R22 leg caught it, so v1.6.0
+  produced no release. It now uses `GetIntValue()`; R22/R24/R26 all build.
 - **Spacing-fixer skip reasons named the wrong obstacle.** A dimensioned curtain wall reported
   `dimension-constrained`, implying the dimension was the blocker, when its wall kind alone makes
   it immovable; a non-geometric element (a Phase, a dimension) fell through to `non-linear`,
