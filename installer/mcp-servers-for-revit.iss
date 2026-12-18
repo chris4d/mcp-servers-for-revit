@@ -2,7 +2,7 @@
 
 [Setup]
 AppName=MCP Servers for Revit
-AppVersion=1.6.1
+AppVersion=1.6.2
 AppPublisher=MCP Servers for Revit
 AppPublisherURL=https://github.com/chris4d/mcp-servers-for-revit
 DefaultDirName={autopf}\MCP Servers for Revit
@@ -58,6 +58,16 @@ end;
 function GetUserProfilePath: String;
 begin
   Result := GetEnv('USERPROFILE');
+end;
+
+// Cursor is detected by its executable, not by the .cursor directory: the
+// installer writes .cursor\mcp.json itself, so DirExists(.cursor) was true on
+// machines that had never had Cursor installed (self-poisoning detection).
+function CursorInstalled: Boolean;
+begin
+  Result := FileExists(GetEnv('LOCALAPPDATA') + '\Programs\Cursor\Cursor.exe')
+         or FileExists(GetEnv('LOCALAPPDATA') + '\Programs\cursor\Cursor.exe')
+         or FileExists(GetEnv('ProgramFiles') + '\Cursor\Cursor.exe');
 end;
 
 function GetOpenCodeConfigDir: String;
@@ -604,8 +614,9 @@ begin
   CursorCB := TNewCheckBox.Create(WizardForm);
   CursorCB.Parent := Page.Surface;
   CursorCB.SetBounds(ScaleX(20), ScaleY(65), ScaleX(400), ScaleY(20));
-  CursorCB.Caption := 'Cursor (' + GetUserProfilePath + '\.cursor\)';
-  CursorCB.Checked := DirExists(GetUserProfilePath + '\\.cursor');
+  if CursorInstalled then CursorCB.Caption := 'Cursor (detected)'
+  else CursorCB.Caption := 'Cursor (not detected - check to force)';
+  CursorCB.Checked := CursorInstalled;
 
   OpencodeCB := TNewCheckBox.Create(WizardForm);
   OpencodeCB.Parent := Page.Surface;
@@ -664,7 +675,7 @@ end;
 procedure ConfigureDetectedClients;
 begin
   if FileExists(GetAppDataDir + '\\Claude\\claude_desktop_config.json') or DirExists(GetAppDataDir + '\\Claude') then ConfigureClaudeDesktop;
-  if DirExists(GetUserProfilePath + '\\.cursor') then ConfigureCursor;
+  if CursorInstalled then ConfigureCursor;
   if OpenCodeInstalled then ConfigureOpencode;
   if DirExists(GetAppDataDir + '\\anythingllm-desktop') then ConfigureAnythingLLM;
 end;

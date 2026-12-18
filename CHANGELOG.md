@@ -43,6 +43,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and reused, and `PreviewOnly` was only assigned when the parameter was present — so a
   `previewOnly: true` call left every later call in preview mode until Revit restarted. It is now
   reset on every request, like `maxMoveInches` already was.
+- **The installer reported Cursor as detected on machines that never had it.** Both detection
+  paths — the checkbox pre-check and the silent-install fallback `ConfigureDetectedClients` — used
+  `DirExists(%USERPROFILE%\.cursor)`, but the installer *creates* that directory when it writes
+  `.cursor\mcp.json`, so a single install made Cursor "detected" forever. Detection now checks for
+  `Cursor.exe` under `%LOCALAPPDATA%\Programs\Cursor`, `%LOCALAPPDATA%\Programs\cursor` and
+  `%ProgramFiles%\Cursor`, and the caption reads "not detected - check to force" when absent.
+  Found on a machine with a suite-owned `.cursor\mcp.json` (and a `.bak` from 24 Sep) but no Cursor
+  executable anywhere; Claude Desktop and AnythingLLM were genuinely installed and unaffected.
 - **`fix_spacing_elements` did not compile for Revit 2022.** The new category gate used
   `ElementId.Value`, which does not exist on R22 — `ElementIdCompatExtensions.GetIntValue` exists
   precisely to hide that split. The local R24 build passed and CI's R22 leg caught it, so v1.6.0
