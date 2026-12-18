@@ -27,7 +27,10 @@ namespace RevitMCPCommandSet.Services.OffAxis
         /// <summary>
         /// Rounding direction. <see cref="LatticeRounding.Nearest"/> reports half-quantum ties as
         /// ambiguous instead of choosing; <see cref="LatticeRounding.Lower"/>/<see cref="LatticeRounding.Upper"/>
-        /// resolve them deterministically and keep every wall moving the same way.
+        /// resolve them deterministically. The direction is measured along the canonical normal
+        /// (<see cref="LatticeMath.CanonicalAxis"/>), so it is consistent for every parallel wall
+        /// but does not correspond to a fixed world axis - a wall drawn top-to-bottom has its
+        /// "upper" direction in -X.
         /// </summary>
         public LatticeRounding Rounding { get; set; } = LatticeRounding.Nearest;
 
@@ -57,8 +60,14 @@ namespace RevitMCPCommandSet.Services.OffAxis
         private static Geo2D ComputeG2(XYZ a, XYZ b)
         {
             double dx = b.X - a.X, dy = b.Y - a.Y, len = Math.Sqrt(dx * dx + dy * dy);
-            double ux = dx / len, uy = dy / len;
-            double pp = (a.X + b.X) / 2.0 * (-uy) + (a.Y + b.Y) / 2.0 * ux;
+
+            // Canonical axis: the same orientation-free normal as the detector. If the fixer and
+            // the detector disagree about which way the normal points, the fixer snaps to a
+            // lattice the audit never measured.
+            double ux, uy;
+            LatticeMath.CanonicalAxis(dx, dy, out ux, out uy);
+
+            double pp = LatticeMath.NormalProjection(a.X, a.Y, b.X, b.Y);
             double ang = Math.Atan2(dy, dx) * OffAxisGeometryUtils.RadToDeg;
             if (ang < 0) ang += 180.0;
             return new Geo2D { P = pp, Ang = ang, Ux = ux, Uy = uy };
@@ -150,15 +159,28 @@ namespace RevitMCPCommandSet.Services.OffAxis
                 {
                     var el = document.GetElement(new ElementId(id));
                     if (el == null) { Skip(id, "missing"); continue; }
-                    if (el.Pinned) { Skip(id, "pinned", el.Category?.Name); continue; }
-                    if (constrainedIds.Contains(id)) { Skip(id, "dimension-constrained", el.Category?.Name); continue; }
-                    if (el.GroupId != ElementId.InvalidElementId) { Skip(id, "in-group", el.Category?.Name); continue; }
 
+                    // Category gate. Without it a non-geometric element (a Phase, a dimension)
+                    // fell through to "non-linear", which reads as if it were a curved wall.
+                    bool isWall = el is Wall;
+                    bool isBeam = el.Category != null
+                                  && (int)el.Category.Id.Value == (int)BuiltInCategory.OST_StructuralFraming;
+                    if (!isWall && !isBeam) { Skip(id, "unsupported-category", el.Category?.Name); continue; }
+
+                    if (el.Pinned) { Skip(id, "pinned", el.Category?.Name); continue; }
+
+                    // Wall kind is intrinsic: a curtain or stacked wall cannot move without
+                    // reflowing its panels/members, whether or not it also carries a dimension.
+                    // Checked before dimension-constrained so the reason names the real blocker
+                    // (the detector already orders it this way).
                     if (el is Wall wall && wall.WallType != null && wall.WallType.Kind != WallKind.Basic)
                     {
                         Skip(id, "not-basic-wall", el.Category?.Name);
                         continue;
                     }
+
+                    if (el.GroupId != ElementId.InvalidElementId) { Skip(id, "in-group", el.Category?.Name); continue; }
+                    if (constrainedIds.Contains(id)) { Skip(id, "dimension-constrained", el.Category?.Name); continue; }
 
                     Line ln = null;
                     if (el.Location is LocationCurve lc && lc.Curve is Line ll) ln = ll;

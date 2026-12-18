@@ -23,7 +23,7 @@ export function registerFixSpacingElementsTool(server: McpServer) {
         .default("nearest")
         .optional()
         .describe(
-          "How to resolve a half-quantum tie. 'nearest' (default) reports it as AMBIGUOUS and does not move the element. 'lower'/'upper' always move toward -/+ along the wall normal, which resolves ties deterministically and keeps every element moving the same way."
+          "How to resolve a half-quantum tie. 'nearest' (default) reports it as AMBIGUOUS and does not move the element. 'lower'/'upper' move toward -/+ along the wall's canonical normal, which is derived from the wall's own direction and therefore may point -X or -Y for a wall drawn right-to-left or top-to-bottom. The guarantee is consistency - every parallel wall moves the same way in world space - not that 'upper' means +Y."
         ),
       maxMoveInches: z
         .number()

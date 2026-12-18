@@ -188,6 +188,51 @@ namespace RevitMCPCommandSet.Utils.OffAxis
         }
 
         /// <summary>
+        /// Canonical unit direction for a line: the +X half-plane, or +Y when vertical.
+        ///
+        /// The perpendicular coordinate used by the spacing audit is the midpoint projected onto
+        /// the line normal (-uy, ux). That normal flips sign when the same line is drawn the other
+        /// way, so a grid drawn downward reports p = +X while one drawn upward reports p = -X.
+        /// The reported angle was already normalized, but p was not, so a family's grids appeared
+        /// to disagree about their phase by half a quantum (0.033 in for the Y families, 0.101 in
+        /// for the X families on Emerald Bay) and every residual measured against a flipped grid
+        /// was wrong by that amount.
+        ///
+        /// Canonicalizing here makes the normal independent of curve orientation, so p, the phase
+        /// report and every residual derived from them are orientation-free.
+        /// </summary>
+        public static void CanonicalAxis(double dx, double dy, out double ux, out double uy)
+        {
+            double len = Math.Sqrt(dx * dx + dy * dy);
+            if (len <= 0.0 || double.IsNaN(len) || double.IsInfinity(len))
+            {
+                ux = 1.0;
+                uy = 0.0;
+                return;
+            }
+
+            ux = dx / len;
+            uy = dy / len;
+
+            if (ux < 0.0 || (Math.Abs(ux) <= 1e-12 && uy < 0.0))
+            {
+                ux = -ux;
+                uy = -uy;
+            }
+        }
+
+        /// <summary>
+        /// Perpendicular coordinate of the midpoint of (a,b) relative to the canonical axis.
+        /// Orientation-free by construction; this is the value the spacing lattice is measured on.
+        /// </summary>
+        public static double NormalProjection(double ax, double ay, double bx, double by)
+        {
+            double ux, uy;
+            CanonicalAxis(bx - ax, by - ay, out ux, out uy);
+            return (ax + bx) / 2.0 * (-uy) + (ay + by) / 2.0 * ux;
+        }
+
+        /// <summary>
         /// Smallest difference between two line directions, modulo 180, in [0, 90].
         /// 0 means parallel, 90 means perpendicular.
         /// </summary>

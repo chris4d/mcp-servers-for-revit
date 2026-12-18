@@ -7,21 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Removed
+### Fixed
 
-- **`plugin/Configuration/commandRegistry.json`.** An orphaned, hand-maintained snapshot of a
-  generated artifact, and fork-only — upstream has no JSON registry at all, building one at runtime
-  by scanning each set's `command.json`. Added in `d6674f4` ("Snapshot: commandRegistry.json seed
-  template") twelve days *after* `c5cb58f` gave the installer a manifest-driven generator, it never
-  had a consumer: no build step copies it, no script reads it, and no commit on any branch ever
-  referenced it as a path. It had already drifted — missing `align_sketch_to_walls` entirely,
-  missing the sketch set, all 40 entries `enabled: true` against the shipped opt-in design, and a
-  hand-paraphrased poche description with `pochAc` where `poche` was meant. The three registries that
-  actually ship are all generated from the manifests (installer `registry-entries.json` fragments,
-  release `commandRegistry.seed.json`, and `PathManager.CreateDefaultCommandRegistryFile` at
-  runtime), so nothing needs replacing.
+- **Orientation-dependent perpendicular normal corrupted the spacing audit.** `ComputeGeo`
+  (detector) and `ComputeG2` (fixer) projected the line midpoint onto the normal `(-uy, ux)`
+  without canonicalizing direction, so the same grid drawn the other way reported the opposite
+  sign for `p`. The reported angle was already normalized; `p` was not. On Emerald Bay this
+  shifted a family's lattice phase by half a quantum and produced false off-lattice findings of
+  exactly 0.033 in on the Y families and 0.101 in on the X families for walls that sat exactly
+  on the lattice (`MaxPhaseSpreadIn` 0.1011 against grids that agree to 0.0007). The fixer used
+  the same value, so it could have moved a wall to a lattice the audit never measured.
+  Canonicalization now lives in `LatticeMath.CanonicalAxis` / `NormalProjection` so both
+  handlers share one implementation, and `CanonicalAxisTests` pins it (7 tests).
+  After the fix on Emerald Bay: 90-degree spread 0.1011 → 0.0007 in, 180-degree 0.033 → 0 in,
+  `OffLatticeMovable` 138 → 94, and a probe wall's offset −0.0347 → −0.0017 in.
+- **`detect_spacing_elements` could never report anything.** Its lattice phase was computed from
+  the element's *own* offset from the grid (`PhaseOf(p − gridP)`) and the element was then measured
+  against that lattice, so the residual was identically zero by construction. Every call returned
+  `TotalOffLatticeFound: 0` regardless of the model — on Emerald Bay, 253 walls were off a 1/4"
+  lattice while the tool reported a clean result. The phase now comes from the grid coordinate
+  (`PhaseOf(gridP)`), so grid lines are lattice points and the reported offset is real. Found by
+  re-deriving the formula after a field report blamed the zero on the movable subset; regression
+  test `GridAnchoredResidual_IsMeasuredFromTheDatum_NotFromTheElementItself` pins the distinction.
+- **`PhaseDistance` and `SnapAlong` disagreed at half-quantum ties.** The former used the default
+  banker's rounding, the latter `AwayFromZero`, so at even half-multiples the reported residual
+  carried the same sign as the movement instead of the opposite one — a fixer could report "0.125
+  above the lattice" and then move the element further up. Both now use `AwayFromZero`, so
+  `DeltaInches == −ResidualInches` everywhere. Test: `HalfQuantumTie_ResidualAndDeltaAgreeInDirection`.
+- **`create_walls_from_dwg_poche` carried a dead tunables block that contradicted the live
+  values.** Twenty `private const` fields sat in the handler, but only `MaxWallThicknessFt` was
+  ever read — the real knobs live in `PochePipelineOptions`. Worse, the dead `MergeGapFt = 0.5`
+  disagreed with the live `3.0`, so anyone tuning from that block would have changed nothing. The
+  block is gone; the exposed knobs now flow into `PochePipelineOptions`.
+- **`fix_spacing_elements` kept `previewOnly` across calls.** The command instance is created once
+  and reused, and `PreviewOnly` was only assigned when the parameter was present — so a
+  `previewOnly: true` call left every later call in preview mode until Revit restarted. It is now
+  reset on every request, like `maxMoveInches` already was.
+- **Spacing-fixer skip reasons named the wrong obstacle.** A dimensioned curtain wall reported
+  `dimension-constrained`, implying the dimension was the blocker, when its wall kind alone makes
+  it immovable; a non-geometric element (a Phase, a dimension) fell through to `non-linear`,
+  reading as a curved wall. The category gate now runs first (`unsupported-category`), then
+  `pinned`, then `not-basic-wall` — the order the detector already used — then `in-group` and
+  `dimension-constrained`. Found while testing on Emerald Bay: a curtain wall at `3460886`
+  reported `dimension-constrained`, and Phase id `1` reported `non-linear`.
 
 ### Added
+
+- **`DatumConflict` / `ConflictGrids`** on each direction family in the spacing datum report.
+  A family whose grids genuinely disagree about the phase now says so instead of averaging the
+  disagreement into a plausible-looking `MaxPhaseSpreadIn`.
+- **`Denominators`** block on `detect_spacing_elements`, reconciling `WallsScanned` +
+  `BeamsScanned` = `Scanned` and explaining why `detect_length_elements` reports a lower count.
+
 
 - **`rounding` and half-quantum tie handling on `fix_spacing_elements`.** A residual of exactly
   half a quantum is equidistant from two lattice lines, and which way it resolves changes the
@@ -40,9 +77,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DatumReport.PerDirection`: each grid direction family's `PhaseIn`, `MaxPhaseSpreadIn` and member
   grids — the same shape Pass C already emits — so a grid-anchored lattice can be told apart from
   an absolute one. `fix_spacing_elements` adds the anchoring `DatumGrid` to every log entry.
-- **`fix_spacing_elements` skip vocabulary.** `missing`, `pinned`, `dimension-constrained`,
-  `in-group`, `not-basic-wall`, `non-linear`, plus the existing move outcomes, summarised in
-  `SkippedByReason` so counts reconcile.
+- **`fix_spacing_elements` skip vocabulary.** `missing`, `unsupported-category`, `pinned`,
+  `not-basic-wall`, `in-group`, `dimension-constrained`, `non-linear`, plus the existing move
+  outcomes, summarised in `SkippedByReason` so counts reconcile.
 - **Host-detection radii are request parameters on `create_point_based_element`.** Auto host
   detection was hard-wired to 5 mm beyond half a wall's width (`GetNearestWallByLocationLine`), a
   5 ft element fallback, and a 1 m face radius — so a door placed from DWG-derived coordinates a
@@ -69,31 +106,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`fix_spacing_elements` gained `previewOnly` on the MCP surface.** The command parsed it but the
   tool schema never forwarded it, so preview mode was unreachable from an MCP client.
 
-### Fixed
-
-- **`detect_spacing_elements` could never report anything.** Its lattice phase was computed from
-  the element's *own* offset from the grid (`PhaseOf(p − gridP)`) and the element was then measured
-  against that lattice, so the residual was identically zero by construction. Every call returned
-  `TotalOffLatticeFound: 0` regardless of the model — on Emerald Bay, 253 walls were off a 1/4"
-  lattice while the tool reported a clean result. The phase now comes from the grid coordinate
-  (`PhaseOf(gridP)`), so grid lines are lattice points and the reported offset is real. Found by
-  re-deriving the formula after a field report blamed the zero on the movable subset; regression
-  test `GridAnchoredResidual_IsMeasuredFromTheDatum_NotFromTheElementItself` pins the distinction.
-- **`PhaseDistance` and `SnapAlong` disagreed at half-quantum ties.** The former used the default
-  banker's rounding, the latter `AwayFromZero`, so at even half-multiples the reported residual
-  carried the same sign as the movement instead of the opposite one — a fixer could report "0.125
-  above the lattice" and then move the element further up. Both now use `AwayFromZero`, so
-  `DeltaInches == −ResidualInches` everywhere. Test: `HalfQuantumTie_ResidualAndDeltaAgreeInDirection`.
-- **`create_walls_from_dwg_poche` carried a dead tunables block that contradicted the live
-  values.** Twenty `private const` fields sat in the handler, but only `MaxWallThicknessFt` was
-  ever read — the real knobs live in `PochePipelineOptions`. Worse, the dead `MergeGapFt = 0.5`
-  disagreed with the live `3.0`, so anyone tuning from that block would have changed nothing. The
-  block is gone; the exposed knobs now flow into `PochePipelineOptions`.
-- **`fix_spacing_elements` kept `previewOnly` across calls.** The command instance is created once
-  and reused, and `PreviewOnly` was only assigned when the parameter was present — so a
-  `previewOnly: true` call left every later call in preview mode until Revit restarted. It is now
-  reset on every request, like `maxMoveInches` already was.
-
 ### Changed
 
 - **`create_line_based_element` no longer advertises `thickness`.** The tool required it and the
@@ -119,6 +131,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ResidualInches`, `SnapToleranceInches`) instead of their own `floor(p / G)` copies, which also
   removes the modulo trap documented for Pass C: a coordinate landing a hair below an integer
   multiple used to report a phase of ≈G instead of ≈0, turning every residual into ±G.
+
+### Removed
+
+- **`plugin/Configuration/commandRegistry.json`.** An orphaned, hand-maintained snapshot of a
+  generated artifact, and fork-only — upstream has no JSON registry at all, building one at runtime
+  by scanning each set's `command.json`. Added in `d6674f4` ("Snapshot: commandRegistry.json seed
+  template") twelve days *after* `c5cb58f` gave the installer a manifest-driven generator, it never
+  had a consumer: no build step copies it, no script reads it, and no commit on any branch ever
+  referenced it as a path. It had already drifted — missing `align_sketch_to_walls` entirely,
+  missing the sketch set, all 40 entries `enabled: true` against the shipped opt-in design, and a
+  hand-paraphrased poche description with `pochAc` where `poche` was meant. The three registries that
+  actually ship are all generated from the manifests (installer `registry-entries.json` fragments,
+  release `commandRegistry.seed.json`, and `PathManager.CreateDefaultCommandRegistryFile` at
+  runtime), so nothing needs replacing.
 
 ## [1.4.0] - 2026-12-04
 

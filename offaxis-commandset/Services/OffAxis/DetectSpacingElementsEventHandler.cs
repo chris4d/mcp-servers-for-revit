@@ -60,10 +60,16 @@ namespace RevitMCPCommandSet.Services.OffAxis
             var p1 = ln.GetEndPoint(1);
             double dx = p1.X - p0.X, dy = p1.Y - p0.Y;
             double len = Math.Sqrt(dx * dx + dy * dy);
-            double ux = dx / len, uy = dy / len;
+
+            // Canonical axis: the normal (-uy, ux) must not depend on which way the curve was
+            // drawn, or p flips sign and the lattice phase shifts by half a quantum. See
+            // LatticeMath.CanonicalAxis for the failure this prevents.
+            double ux, uy;
+            LatticeMath.CanonicalAxis(dx, dy, out ux, out uy);
+
             double lo = Math.Min(p0.X * ux + p0.Y * uy, p1.X * ux + p1.Y * uy);
             double hi = Math.Max(p0.X * ux + p0.Y * uy, p1.X * ux + p1.Y * uy);
-            double p = (p0.X + p1.X) / 2.0 * (-uy) + (p0.Y + p1.Y) / 2.0 * ux;
+            double p = LatticeMath.NormalProjection(p0.X, p0.Y, p1.X, p1.Y);
             double ang = Math.Atan2(dy, dx) * 180.0 / Math.PI;
             if (ang < 0) ang += 180.0;
             return new GeoData { P = p, Lo = lo, Hi = hi, Len = len, Ang = ang, E0 = p0, E1 = p1 };
@@ -134,18 +140,26 @@ namespace RevitMCPCommandSet.Services.OffAxis
                 {
                     double phase0 = LatticeMath.PhaseOf(bin.gs[0].p, gridFt);
                     double spreadIn = 0;
+                    var conflicts = new List<string>();
                     foreach (var gm in bin.gs)
                     {
                         double d = Math.Abs(LatticeMath.PhaseDistance(
                             LatticeMath.PhaseOf(gm.p, gridFt), phase0, gridFt)) * 12.0;
                         if (d > spreadIn) spreadIn = d;
+                        if (d > LatticeMath.SnapToleranceInches) conflicts.Add(gm.name);
                     }
 
+                    // A family whose grids genuinely disagree about the phase makes every residual
+                    // measured against it ambiguous by that spread. Surface it instead of averaging
+                    // it into a plausible-looking number. After canonicalization this should only
+                    // fire on a real datum problem, not on curve orientation.
                     datumPerDirection.Add(new
                     {
                         AngleDeg = Math.Round(bin.ang, 4),
                         PhaseIn = Math.Round(LatticeMath.FeetToInches(phase0), 4),
                         MaxPhaseSpreadIn = Math.Round(spreadIn, 4),
+                        DatumConflict = spreadIn > LatticeMath.SnapToleranceInches,
+                        ConflictGrids = conflicts,
                         Grids = bin.gs.Select(gm => new { Id = gm.id, Name = gm.name }).ToList()
                     });
                 }
@@ -369,6 +383,15 @@ namespace RevitMCPCommandSet.Services.OffAxis
                         Mode = "grid",
                         Note = "Lattice is anchored at the nearest grid line in each direction family; PhaseIn is that family's offset from an absolute multiple of the quantum.",
                         PerDirection = datumPerDirection
+                    },
+                    Denominators = new
+                    {
+                        WallsScanned = audited.Count(r => r.Category == "Wall"),
+                        BeamsScanned = audited.Count(r => r.Category == "Beam"),
+                        Scanned = audited.Count,
+                        Measured = measured,
+                        ExcludedTotal = excludedByReason.Values.Sum(),
+                        Note = "Scanned = walls (basic + non-basic) + structural-framing beams. detect_length_elements scans walls only, so its WallsConsidered is lower by BeamsScanned. Non-linear (arc) and non-basic (curtain/stacked) walls are counted in Scanned but excluded from Measured."
                     },
                     TotalScanned = audited.Count,
                     Measured = measured,
