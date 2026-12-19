@@ -15,10 +15,11 @@ from the user (an open Revit session is in use).
 
 | Item | State |
 |---|---|
-| v1.2.2 | Released |
+| v1.6.2 | Released (latest) |
 | `PublishAddinFiles` cleanup | Landed (`26a62bd`) |
-| Pass C — along-axis length quantization | Landed, live-validated, unreleased |
-| Sketch Command Set v1 | Landed, live-validated, unreleased |
+| Pass C — along-axis length quantization | Released (v1.3.0) |
+| Sketch Command Set v1 | Released (v1.3.0) |
+| `fix_spacing_elements` preview reporting | Deferred (below) |
 | Out-of-process compile host | Deferred (design below) |
 
 ---
@@ -34,7 +35,7 @@ first-run prompt fix, OpenCode 2 installer/config support, suite alignment.
 
 ---
 
-## Landed, unreleased
+## Landed and released — validation detail
 
 ### Pass C — along-axis wall-length quantization
 
@@ -212,6 +213,30 @@ Deferred in the v1.2 cycle. Design captured so it can be picked up cold.
   fork's maintenance surface (protocol, lifecycle, orphans, AV heuristics on a
   self-spawning compiler exe, two logs to correlate) is permanent.
   `send_code_to_revit` is a convenience tool behind ~35 purpose-built ones.
+
+### `fix_spacing_elements` preview reporting
+
+Found during the v1.6.2 live re-test on Emerald Bay; deferred by the user, not a
+model-risk bug. `previewOnly` returns at
+`FixSpacingElementsEventHandler.cs:198-211`, *before* the tie/rounding block at
+217-230, so two things are wrong in preview mode only:
+
+- **`Ambiguous` is always 0.** `ambiguousCnt` is incremented only at line 219,
+  which preview never reaches, so a preview run reports `"Ambiguous": 0` while
+  its own log entries carry `Ambiguous: true`.
+- **`rounding=lower|upper` previews identically to `nearest`.** No
+  `DeltaInIfApplied` is emitted, so preview cannot predict the move the commit
+  path will make. Measured: wall `2566498` (a 0.1243" tie on grid 7) previews
+  the same under every policy, then `rounding=upper` actually moved it
+  **−0.1257"** (−X — the documented canonical-normal direction, not +X) and
+  landed it on the lattice in 2 passes with `DeltaInAfter` 0. Restored
+  afterwards; all six test walls byte-identical and the detector counts back to
+  baseline.
+
+Default `nearest` preview is correct and complete — it rightly reports that a
+tie will not move, which is the common case. Fix: resolve `SnapAlong` with the
+requested policy inside the preview branch, emit `DeltaInIfApplied`, and
+increment `ambiguousCnt` when the tie survives. Reporting only.
 
 ---
 
